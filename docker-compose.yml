@@ -1,0 +1,58 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: django_ruoyi_admin
+    volumes:
+      - ./mysql/data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d
+    command: --default-authentication-plugin=mysql_native_password
+
+  redis:
+    image: redis:6.2
+    container_name: redis
+    restart: always
+    volumes:
+      - ./redis/data:/data
+    command: redis-server --requirepass 123456
+
+  backend:
+    build: 
+      context: ./admin-api
+    container_name: django-app
+    restart: always
+    environment:
+      # 对应你的 config.py 环境变量
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: root
+      MYSQL_DATABASE: django_ruoyi_admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: "123456"
+    depends_on:
+      - mysql
+      - redis
+    volumes:
+      - ./admin-api:/app
+    ports:
+      - "8000:8000"
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: nginx
+    restart: always
+    ports:
+      - "80:80"
+    volumes:
+      - ./dist:/usr/share/nginx/html
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - ./admin-api/media:/usr/share/nginx/media
+    depends_on:
+      - backend

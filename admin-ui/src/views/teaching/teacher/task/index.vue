@@ -1,0 +1,210 @@
+<template>
+  <div class="app-container">
+    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
+      <el-form-item label="学期" prop="semester">
+        <el-input v-model="queryParams.semester" placeholder="请输入学期" clearable style="width: 200px" @keyup.enter="handleQuery" />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-row :gutter="10" class="mb8">
+      <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
+    </el-row>
+
+    <el-table v-loading="loading" :data="dataList">
+      <el-table-column type="index" label="序号" width="60" align="center" />
+      <el-table-column label="学期" align="center" prop="semester" width="130" />
+      <el-table-column label="课程名称" align="center" prop="course_name" :show-overflow-tooltip="true" />
+      <el-table-column label="课程代码" align="center" prop="course_code" width="120" />
+      <el-table-column label="学分" align="center" prop="credit" width="70" />
+      <el-table-column label="上课时间" align="center" prop="timeSlot" :show-overflow-tooltip="true" />
+      <el-table-column label="教室" align="center" prop="location" width="140" />
+      <el-table-column label="教学进度" align="center" width="200">
+        <template #default="scope">
+          <div style="display: flex; flex-direction: column; align-items: center;">
+            <el-progress
+              :percentage="Math.min(scope.row.progress || 0, 100)"
+              :status="scope.row.progress >= 100 ? 'success' : ''"
+              style="width: 90%"
+            />
+            <span style="font-size: 12px; color: #909399; margin-top: 4px;">{{ scope.row.taught_hours }} / {{ scope.row.hours }} 学时</span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="选课人数" align="center" prop="student_count" width="90">
+        <template #default="scope">
+          <el-tag type="info">{{ scope.row.student_count }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" width="360">
+        <template #default="scope">
+          <el-button link type="primary" icon="Edit" @click="handleScore(scope.row)">录入成绩</el-button>
+          <el-button link type="primary" icon="Document" @click="handleHomework(scope.row)">作业管理</el-button>
+          <el-button link type="primary" icon="FolderOpened" @click="handleMaterial(scope.row)">资料管理</el-button>
+          <el-button link type="primary" icon="User" @click="handleClassInfo(scope.row)">班级信息</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
+
+    <el-dialog :title="classInfo.title" v-model="classInfo.open" width="960px" append-to-body>
+      <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <span style="font-size: 14px; color: #606266;">
+          学生人数：<span style="font-weight: 600;">{{ classInfo.total }}</span>
+        </span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <el-input
+            v-model="classInfo.query.keyword"
+            placeholder="请输入姓名或学号"
+            clearable
+            style="width: 220px"
+            @keyup.enter="handleClassSearch"
+          />
+          <el-button type="primary" icon="Search" @click="handleClassSearch">搜索</el-button>
+          <el-button icon="Refresh" @click="resetClassSearch">重置</el-button>
+        </div>
+      </div>
+
+      <el-table v-loading="classInfo.loading" :data="classInfo.list" border stripe>
+        <el-table-column type="index" label="序号" width="60" align="center" />
+        <el-table-column label="姓名" align="center" prop="student_name" width="140" />
+        <el-table-column label="班级" align="center" prop="class_name" width="180">
+          <template #default="scope">
+            <span>{{ scope.row.class_name || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="学号" align="center" prop="username" width="160" />
+        <el-table-column label="手机号码" align="center" prop="phone" width="170">
+          <template #default="scope">
+            <span>{{ scope.row.phone || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="邮箱" align="center" prop="email" :show-overflow-tooltip="true">
+          <template #default="scope">
+            <span>{{ scope.row.email || '-' }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <pagination
+        v-show="classInfo.total > 0"
+        :total="classInfo.total"
+        v-model:page="classInfo.query.pageNum"
+        v-model:limit="classInfo.query.pageSize"
+        @pagination="getClassInfoList"
+      />
+    </el-dialog>
+  </div>
+</template>
+
+<script setup name="TeachingTeacherTask">
+import { listMyTask, getTaskClassInfo } from "@/api/teaching/teacher";
+
+const router = useRouter();
+const { proxy } = getCurrentInstance();
+const dataList = ref([]);
+const loading = ref(true);
+const showSearch = ref(true);
+const total = ref(0);
+
+const classInfo = reactive({
+  open: false,
+  title: "班级信息",
+  taskId: undefined,
+  loading: false,
+  list: [],
+  total: 0,
+  query: {
+    pageNum: 1,
+    pageSize: 10,
+    keyword: ""
+  }
+});
+
+const data = reactive({
+  queryParams: { pageNum: 1, pageSize: 10, semester: undefined }
+});
+const { queryParams } = toRefs(data);
+
+function getList() {
+  loading.value = true;
+  listMyTask(queryParams.value)
+    .then((res) => {
+      dataList.value = res.data.data || [];
+      total.value = res.data.total || 0;
+    })
+    .finally(() => {
+      loading.value = false;
+    });
+}
+
+function handleQuery() {
+  queryParams.value.pageNum = 1;
+  getList();
+}
+
+function resetQuery() {
+  proxy.resetForm("queryRef");
+  handleQuery();
+}
+
+function handleScore(row) {
+  router.push({ path: "/teaching/teacher/score", query: { taskId: row.id, courseName: row.course_name } });
+}
+
+function handleHomework(row) {
+  router.push({ path: "/teaching/teacher/homework", query: { taskId: row.id, courseName: row.course_name } });
+}
+
+function handleMaterial(row) {
+  router.push({ path: "/teaching/teacher/material", query: { taskId: row.id, courseName: row.course_name } });
+}
+
+function handleClassInfo(row) {
+  classInfo.open = true;
+  classInfo.title = `${row.course_name} - 班级信息`;
+  classInfo.taskId = row.id;
+  classInfo.query.pageNum = 1;
+  classInfo.query.pageSize = 10;
+  classInfo.query.keyword = "";
+  getClassInfoList();
+}
+
+function handleClassSearch() {
+  classInfo.query.pageNum = 1;
+  getClassInfoList();
+}
+
+function resetClassSearch() {
+  classInfo.query.keyword = "";
+  classInfo.query.pageNum = 1;
+  getClassInfoList();
+}
+
+function getClassInfoList() {
+  if (!classInfo.taskId) {
+    return;
+  }
+  classInfo.loading = true;
+  getTaskClassInfo(classInfo.taskId, classInfo.query)
+    .then((res) => {
+      classInfo.list = res.data.data || [];
+      classInfo.total = res.data.total || 0;
+    })
+    .finally(() => {
+      classInfo.loading = false;
+    });
+}
+
+getList();
+</script>

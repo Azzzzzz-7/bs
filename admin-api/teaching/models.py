@@ -1,0 +1,270 @@
+from django.db import models
+
+from database.core import CoreModel
+from web.models import SystemDept, SystemUser
+
+
+class Course(CoreModel):
+    name = models.CharField(max_length=128, verbose_name="课程名称", help_text="课程名称")
+    code = models.CharField(max_length=64, unique=True, verbose_name="课程代码", help_text="课程代码")
+    credit = models.DecimalField(max_digits=4, decimal_places=1, default=0, verbose_name="学分", help_text="学分")
+    dept = models.ForeignKey(SystemDept, on_delete=models.CASCADE, verbose_name="开课院系", help_text="开课院系")
+    status = models.CharField(max_length=4, default="1", verbose_name="状态", help_text="0停开 1开设")
+    category = models.CharField(max_length=32, default="专业课", verbose_name="课程分类", help_text="公共课/专业课/选修课")
+    hours = models.IntegerField(default=32, verbose_name="学时", help_text="总学时")
+    prerequisite = models.CharField(max_length=128, default="", blank=True, verbose_name="先修课程", help_text="先修课程名称或代码")
+    major = models.CharField(max_length=128, default="", blank=True, verbose_name="适用专业", help_text="适用专业")
+
+    class Meta:
+        db_table = "teaching_course"
+        verbose_name = "课程"
+
+
+class TeachingTask(CoreModel):
+    semester = models.CharField(max_length=32, verbose_name="学期", help_text="学期，如2025-1")
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, verbose_name="课程", help_text="课程")
+    teacher = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE,
+        limit_choices_to={"userType": "01"},
+        verbose_name="授课教师", help_text="授课教师(userType=01)"
+    )
+    location = models.CharField(max_length=128, default="", blank=True, verbose_name="教室", help_text="教室")
+    timeSlot = models.CharField(max_length=128, default="", blank=True, verbose_name="上课时间", help_text="上课时间")
+    confirmed = models.BooleanField(default=False, verbose_name="教师是否确认", help_text="教师是否确认教学任务")
+
+    class Meta:
+        db_table = "teaching_task"
+        verbose_name = "教学任务"
+        unique_together = ("semester", "course", "teacher")
+
+
+class StudentCourse(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE,
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+
+    class Meta:
+        db_table = "teaching_student_course"
+        verbose_name = "选课记录"
+        unique_together = ("task", "student")
+
+
+class TeachingNotice(CoreModel):
+    title = models.CharField(max_length=200, verbose_name="标题", help_text="标题")
+    content = models.TextField(default="", blank=True, verbose_name="内容", help_text="内容(富文本)")
+    type = models.CharField(max_length=4, default="1", verbose_name="类型", help_text="类型(1通知 2公告 3会议)")
+    priority = models.CharField(max_length=4, default="L", verbose_name="优先级", help_text="优先级(L普通 M紧急 H特急)")
+    target_dept = models.ForeignKey(
+        SystemDept, on_delete=models.SET_NULL, null=True, blank=True,
+        verbose_name="接收院系", help_text="接收院系(空=全校)"
+    )
+    creator = models.ForeignKey(
+        SystemUser, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_notices",
+        verbose_name="创建人", help_text="创建人(教师发课程通知时记录)"
+    )
+    target_task = models.ForeignKey(
+        'TeachingTask', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="notices",
+        verbose_name="关联教学任务", help_text="关联教学任务(课程通知定向发送)"
+    )
+    status = models.CharField(max_length=4, default="0", verbose_name="状态", help_text="状态(0草稿 1已发布)")
+    publish_time = models.DateTimeField(null=True, blank=True, verbose_name="发布时间", help_text="发布时间")
+    expire_time = models.DateTimeField(null=True, blank=True, verbose_name="过期时间", help_text="过期时间(空=永不过期)")
+    read_count = models.IntegerField(default=0, verbose_name="阅读量", help_text="阅读量")
+
+    class Meta:
+        db_table = "teaching_notice"
+        verbose_name = "教务通知"
+
+
+class NoticeReadLog(CoreModel):
+    notice = models.ForeignKey(TeachingNotice, on_delete=models.CASCADE, verbose_name="关联通知", help_text="关联通知")
+    user = models.ForeignKey(SystemUser, on_delete=models.CASCADE, verbose_name="阅读用户", help_text="阅读用户")
+    read_time = models.DateTimeField(auto_now_add=True, verbose_name="阅读时间", help_text="阅读时间")
+
+    class Meta:
+        db_table = "teaching_notice_read_log"
+        verbose_name = "通知阅读记录"
+        unique_together = ("notice", "user")
+
+
+class Attendance(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE, related_name="attendances",
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+    status = models.CharField(max_length=4, default="1", verbose_name="状态", help_text="状态(1出勤 2迟到 3早退 4旷课 5请假)")
+    date = models.DateField(verbose_name="考勤日期", help_text="考勤日期")
+    week = models.IntegerField(default=1, verbose_name="周次", help_text="周次")
+    sign_time = models.DateTimeField(null=True, blank=True, verbose_name="签到时间", help_text="签到时间")
+
+    class Meta:
+        db_table = "teaching_attendance"
+        verbose_name = "考勤记录"
+        unique_together = ("task", "student", "date")
+
+
+class Homework(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    title = models.CharField(max_length=200, verbose_name="作业标题", help_text="作业标题")
+    content = models.TextField(default="", blank=True, verbose_name="作业内容", help_text="作业内容")
+    deadline = models.DateTimeField(verbose_name="截止时间", help_text="截止时间")
+    file_url = models.CharField(max_length=500, default="", blank=True, verbose_name="附件地址", help_text="附件地址")
+    is_excellent = models.BooleanField(default=False, verbose_name="是否发布优秀示例", help_text="是否发布优秀作业示例")
+
+    class Meta:
+        db_table = "teaching_homework"
+        verbose_name = "作业"
+
+
+class HomeworkSubmission(CoreModel):
+    homework = models.ForeignKey(Homework, on_delete=models.CASCADE, verbose_name="作业", help_text="作业")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE, related_name="hw_submissions",
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+    content = models.TextField(default="", blank=True, verbose_name="提交内容", help_text="提交内容")
+    file_url = models.CharField(max_length=500, default="", blank=True, verbose_name="提交文件", help_text="提交文件")
+    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name="分数", help_text="分数")
+    status = models.CharField(max_length=4, default="0", verbose_name="状态", help_text="状态(0未批改 1已批改)")
+    is_excellent = models.BooleanField(default=False, verbose_name="是否优秀示例", help_text="是否被标记为优秀示例")
+
+    class Meta:
+        db_table = "teaching_homework_submission"
+        verbose_name = "作业提交"
+        unique_together = ("homework", "student")
+
+
+class TeachingMaterial(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    title = models.CharField(max_length=200, verbose_name="资料名称", help_text="资料名称")
+    file_url = models.CharField(max_length=500, verbose_name="文件路径", help_text="文件存储路径/链接")
+    file_size = models.CharField(max_length=32, default="", blank=True, verbose_name="文件大小", help_text="文件大小如2.5MB")
+    type = models.CharField(max_length=4, default="1", verbose_name="资料类型", help_text="1课件 2习题 3参考资料")
+    download_count = models.IntegerField(default=0, verbose_name="下载次数", help_text="下载次数")
+    permission_type = models.CharField(max_length=4, default="1", verbose_name="可见范围", help_text="0全体可见 1仅本班可见")
+
+    class Meta:
+        db_table = "teaching_material"
+        verbose_name = "教学资料"
+
+
+class MaterialLog(CoreModel):
+    material = models.ForeignKey(TeachingMaterial, on_delete=models.CASCADE, verbose_name="资料", help_text="资料")
+    student = models.ForeignKey(SystemUser, on_delete=models.CASCADE, verbose_name="学生", help_text="学生")
+    action_time = models.DateTimeField(auto_now_add=True, verbose_name="操作时间", help_text="操作时间")
+
+    class Meta:
+        db_table = "teaching_material_log"
+        verbose_name = "资料下载日志"
+
+
+class Score(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE,
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+    dailyScore = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name="平时成绩", help_text="平时成绩")
+    midtermScore = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name="期中成绩", help_text="期中成绩")
+    examScore = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name="考试成绩", help_text="考试成绩")
+    totalScore = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name="总评成绩", help_text="总评成绩")
+
+    class Meta:
+        db_table = "teaching_score"
+        verbose_name = "成绩"
+        unique_together = ("task", "student")
+
+
+class ScoreLog(CoreModel):
+    score = models.ForeignKey(Score, on_delete=models.CASCADE, verbose_name="关联成绩", help_text="关联成绩")
+    type = models.CharField(max_length=32, verbose_name="成绩类型", help_text="成绩类型")
+    old_value = models.CharField(max_length=32, verbose_name="修改前数值", help_text="修改前数值")
+    new_value = models.CharField(max_length=32, verbose_name="修改后数值", help_text="修改后数值")
+    operator = models.ForeignKey(SystemUser, on_delete=models.SET_NULL, null=True, verbose_name="操作人", help_text="操作人")
+
+    class Meta:
+        db_table = "teaching_score_log"
+        verbose_name = "成绩修改日志"
+
+
+class StudentAnalysis(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE,
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+    attendance_rate = models.FloatField(default=0, verbose_name="出勤率", help_text="出勤率(0~1)")
+    homework_score_avg = models.FloatField(default=0, verbose_name="作业均分率", help_text="作业平均分/100")
+    feature_vector = models.JSONField(default=dict, verbose_name="特征向量", help_text="特征向量JSON")
+    cluster_label = models.IntegerField(default=-1, verbose_name="聚类标签", help_text="KMeans聚类标签")
+    cluster_name = models.CharField(max_length=32, default="", blank=True, verbose_name="聚类名称", help_text="优秀/正常/预警")
+    predicted_score = models.FloatField(null=True, blank=True, verbose_name="预测分数", help_text="线性回归预测期末分数")
+    is_risk = models.BooleanField(default=False, verbose_name="是否预警", help_text="是否预警")
+    advice = models.TextField(default="", blank=True, verbose_name="辅导建议", help_text="个性化辅导建议文本")
+
+    class Meta:
+        db_table = "teaching_student_analysis"
+        verbose_name = "学生学业分析"
+        unique_together = ("task", "student")
+
+
+class CourseAdjustment(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    type = models.CharField(max_length=4, default="1", verbose_name="申请类型", help_text="1调课 2代课")
+    substitute_teacher = models.ForeignKey(
+        SystemUser, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="substitute_adjustments",
+        limit_choices_to={"userType": "01"},
+        verbose_name="代课教师", help_text="代课教师(type=2时填写)"
+    )
+    apply_reason = models.TextField(default="", blank=True, verbose_name="申请原因", help_text="调课/代课原因")
+    orig_time = models.CharField(max_length=128, default="", blank=True, verbose_name="原上课时间", help_text="原上课时间")
+    new_time = models.CharField(max_length=128, default="", blank=True, verbose_name="新上课时间", help_text="新上课时间")
+    new_location = models.CharField(max_length=128, default="", blank=True, verbose_name="新上课地点", help_text="新上课地点")
+    status = models.CharField(max_length=4, default="0", verbose_name="状态", help_text="状态(0待审核 1已通过 2已驳回)")
+    review_comment = models.TextField(default="", blank=True, verbose_name="审核意见", help_text="管理员审核意见")
+
+    class Meta:
+        db_table = "teaching_course_adjustment"
+        verbose_name = "调课申请"
+
+
+class TeachingPlan(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    file_url = models.CharField(max_length=500, verbose_name="文件路径", help_text="文件存储路径")
+    file_name = models.CharField(max_length=200, default="", blank=True, verbose_name="文件名", help_text="原始文件名")
+    file_type = models.CharField(max_length=4, default="1", verbose_name="文件类型", help_text="1教学大纲 2教学计划")
+    status = models.CharField(max_length=4, default="1", verbose_name="状态", help_text="1已提交")
+
+    class Meta:
+        db_table = "teaching_plan"
+        verbose_name = "教学大纲/计划"
+        unique_together = ("task", "file_type")
+
+
+class CourseEvaluation(CoreModel):
+    task = models.ForeignKey(TeachingTask, on_delete=models.CASCADE, verbose_name="教学任务", help_text="教学任务")
+    student = models.ForeignKey(
+        SystemUser, on_delete=models.CASCADE, related_name="evaluations",
+        limit_choices_to={"userType": "02"},
+        verbose_name="学生", help_text="学生(userType=02)"
+    )
+    score = models.DecimalField(max_digits=2, decimal_places=1, verbose_name="评分", help_text="评分(1-5)")
+    comment = models.TextField(default="", blank=True, verbose_name="评价内容", help_text="评价内容")
+    sentiment_label = models.CharField(max_length=4, default="1", verbose_name="情感标签", help_text="0消极 1中性 2积极")
+    is_anonymous = models.BooleanField(default=True, verbose_name="是否匿名", help_text="是否匿名")
+
+    class Meta:
+        db_table = "teaching_course_evaluation"
+        verbose_name = "课程评价"
+        unique_together = ("task", "student")
