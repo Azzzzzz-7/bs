@@ -1,116 +1,321 @@
-<template>
-  <div class="app-container">
+﻿<template>
+  <div class="app-container teacher-homework-page">
     <el-row :gutter="20">
-      <!-- 左侧: 我的课程列表 -->
-      <el-col :span="6">
-        <el-card shadow="never">
-          <template #header><span>我的课程</span></template>
-          <el-table :data="taskList" highlight-current-row size="small" @current-change="handleTaskChange" v-loading="taskLoading">
+      <el-col :xl="5" :lg="6" :md="8" :sm="24" :xs="24">
+        <el-card shadow="never" class="page-card task-card">
+          <template #header>
+            <div class="card-header">
+              <span>我的课程</span>
+              <el-tag v-if="currentTask" type="success" effect="plain">已选中</el-tag>
+            </div>
+          </template>
+          <el-table
+            :data="taskList"
+            highlight-current-row
+            size="small"
+            height="680"
+            row-key="id"
+            @current-change="handleTaskChange"
+            v-loading="taskLoading"
+          >
             <el-table-column label="课程" prop="course_name" :show-overflow-tooltip="true" />
-            <el-table-column label="学期" prop="semester" width="80" />
+            <el-table-column label="学期" prop="semester" width="92" />
           </el-table>
         </el-card>
       </el-col>
 
-      <!-- 右侧: 作业列表 -->
-      <el-col :span="18">
-        <el-card shadow="never">
+      <el-col :xl="19" :lg="18" :md="16" :sm="24" :xs="24">
+        <el-card shadow="never" class="page-card">
           <template #header>
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span>{{ currentTask ? currentTask.course_name + ' - 作业列表' : '请选择课程' }}</span>
-              <el-button type="primary" plain icon="Plus" size="small" :disabled="!currentTask" @click="handleAdd" v-hasPermi="['teaching:teacher:homework:add']">发布作业</el-button>
+            <div class="card-header card-header--space">
+              <div>
+                <div class="section-title">{{ currentTask ? `${currentTask.course_name} 作业列表` : '请选择课程' }}</div>
+                <div class="section-subtitle">老师可在这里发布、修改作业，并进入在线批改。</div>
+              </div>
+              <el-button
+                type="primary"
+                plain
+                icon="Plus"
+                size="small"
+                :disabled="!currentTask"
+                @click="handleAdd"
+                v-hasPermi="['teaching:teacher:homework:add']"
+              >
+                发布作业
+              </el-button>
             </div>
           </template>
 
-          <el-table v-loading="hwLoading" :data="hwList">
-            <el-table-column type="index" label="序号" width="55" align="center" />
-            <el-table-column label="作业标题" align="center" prop="title" :show-overflow-tooltip="true" />
-            <el-table-column label="截止时间" align="center" prop="deadline" width="170" />
-            <el-table-column label="提交进度" align="center" width="110">
+          <el-table v-loading="hwLoading" :data="hwList" row-key="id">
+            <el-table-column type="index" label="序号" width="60" align="center" />
+            <el-table-column label="作业标题" prop="title" min-width="220" :show-overflow-tooltip="true" />
+            <el-table-column label="截止时间" prop="deadline" width="180" align="center" />
+            <el-table-column label="提交进度" width="120" align="center">
               <template #default="scope">
-                <el-tag :type="scope.row.submit_count === scope.row.total_count ? 'success' : 'warning'">
+                <el-tag :type="scope.row.submit_count === scope.row.total_count ? 'success' : 'warning'" effect="light">
                   {{ scope.row.submit_count }} / {{ scope.row.total_count }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" align="center" width="240">
+            <el-table-column label="操作" width="260" align="center">
               <template #default="scope">
                 <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['teaching:teacher:homework:edit']">修改</el-button>
                 <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['teaching:teacher:homework:remove']">删除</el-button>
-                <el-button link type="primary" icon="Finished" @click="handleGrade(scope.row)">批改</el-button>
+                <el-button link type="primary" icon="Finished" @click="handleGrade(scope.row)">在线批改</el-button>
               </template>
             </el-table-column>
           </el-table>
 
-          <pagination v-show="hwTotal > 0" :total="hwTotal" v-model:page="hwQuery.pageNum" v-model:limit="hwQuery.pageSize" @pagination="getHwList" />
+          <pagination
+            v-show="hwTotal > 0"
+            :total="hwTotal"
+            v-model:page="hwQuery.pageNum"
+            v-model:limit="hwQuery.pageSize"
+            @pagination="getHwList"
+          />
         </el-card>
       </el-col>
     </el-row>
 
-    <!-- 发布/修改作业对话框 -->
-    <el-dialog :title="hwTitle" v-model="hwOpen" width="650px" append-to-body>
-      <el-form :model="hwForm" :rules="hwRules" ref="hwFormRef" label-width="80px">
+    <el-dialog :title="hwTitle" v-model="hwOpen" width="720px" append-to-body>
+      <el-form :model="hwForm" :rules="hwRules" ref="hwFormRef" label-width="92px">
         <el-form-item label="标题" prop="title">
           <el-input v-model="hwForm.title" placeholder="请输入作业标题" />
         </el-form-item>
         <el-form-item label="截止时间" prop="deadline">
-          <el-date-picker v-model="hwForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%" />
+          <el-date-picker
+            v-model="hwForm.deadline"
+            type="datetime"
+            placeholder="选择截止时间"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            style="width: 100%"
+          />
         </el-form-item>
         <el-form-item label="附件链接" prop="file_url">
-          <el-input v-model="hwForm.file_url" placeholder="附件URL（可选）" />
+          <el-input v-model="hwForm.file_url" placeholder="附件 URL（可选）" clearable />
         </el-form-item>
-        <el-form-item label="内容" prop="content">
-          <editor v-model="hwForm.content" :min-height="192" />
+        <el-form-item label="作业要求" prop="content">
+          <editor v-model="hwForm.content" :min-height="220" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button type="primary" @click="submitHwForm">确 定</el-button>
-        <el-button @click="hwOpen = false">取 消</el-button>
+        <el-button type="primary" @click="submitHwForm">确定</el-button>
+        <el-button @click="hwOpen = false">取消</el-button>
       </template>
     </el-dialog>
 
-    <!-- 批改对话框 -->
-    <el-dialog title="批改作业" v-model="gradeOpen" width="800px" append-to-body>
-      <el-table v-loading="subLoading" :data="subList" border stripe>
-        <el-table-column type="index" label="序号" width="55" align="center" />
-        <el-table-column label="学号" align="center" prop="username" width="130" />
-        <el-table-column label="姓名" align="center" prop="student_name" width="100" />
-        <el-table-column label="提交时间" align="center" prop="create_time" width="170" />
-        <el-table-column label="附件" align="center" width="80">
-          <template #default="scope">
-            <el-link v-if="scope.row.file_url" :href="scope.row.file_url" target="_blank" type="primary">下载</el-link>
-            <span v-else>—</span>
+    <el-dialog
+      v-model="gradeOpen"
+      title="作业在线批改"
+      width="1280px"
+      top="4vh"
+      append-to-body
+      class="grade-dialog"
+    >
+      <div class="review-layout">
+        <div class="review-sidebar">
+          <div class="review-sidebar__header">
+            <div>
+              <div class="section-title">{{ currentHomework?.title || '作业批改' }}</div>
+              <div class="section-subtitle">
+                {{ currentHomework ? `已收到 ${subList.length} 份提交，点选学生后可直接查看作业并批改。` : '请先选择一份作业。' }}
+              </div>
+            </div>
+            <el-button v-if="currentHomework" type="primary" link icon="Refresh" @click="refreshSubmissionList">刷新</el-button>
+          </div>
+
+          <el-empty v-if="!subLoading && !subList.length" description="暂时还没有学生提交作业" />
+
+          <el-scrollbar v-else height="640px">
+            <div
+              v-for="item in subList"
+              :key="item.id"
+              class="submission-card"
+              :class="{ 'is-active': item.id === selectedSubmissionId }"
+              @click="selectSubmission(item)"
+            >
+              <div class="submission-card__top">
+                <span class="submission-card__name">{{ item.student_name }}</span>
+                <el-tag :type="item.status === '1' ? 'success' : 'warning'" effect="light">
+                  {{ item.status === '1' ? '已批改' : '待批改' }}
+                </el-tag>
+              </div>
+              <div class="submission-card__meta">学号：{{ item.username || item.student_id || '—' }}</div>
+              <div class="submission-card__meta">提交时间：{{ item.create_time || '—' }}</div>
+              <div class="submission-card__meta">当前得分：{{ item.score ?? '—' }}</div>
+            </div>
+          </el-scrollbar>
+        </div>
+
+        <div class="review-main" v-loading="subLoading">
+          <el-empty v-if="!currentSubmission" description="请选择左侧学生提交记录" />
+
+          <template v-else>
+            <el-row :gutter="16">
+              <el-col :xl="14" :lg="14" :md="24" :sm="24" :xs="24">
+                <el-card shadow="never" class="review-card">
+                  <template #header>
+                    <div class="card-header">
+                      <span>学生作业</span>
+                      <el-tag type="info" effect="plain">直接查看提交内容</el-tag>
+                    </div>
+                  </template>
+
+                  <el-descriptions :column="2" border class="compact-descriptions">
+                    <el-descriptions-item label="学生">{{ currentSubmission.student_name }}</el-descriptions-item>
+                    <el-descriptions-item label="学号">{{ currentSubmission.username || currentSubmission.student_id || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="提交时间">{{ currentSubmission.create_time || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="批改状态">
+                      <el-tag :type="currentSubmission.status === '1' ? 'success' : 'warning'" effect="light">
+                        {{ currentSubmission.status === '1' ? '已批改' : '待批改' }}
+                      </el-tag>
+                    </el-descriptions-item>
+                  </el-descriptions>
+
+                  <div class="review-block">
+                    <div class="review-block__label">提交内容</div>
+                    <div class="submission-content">{{ currentSubmission.content || '学生未填写文字内容。' }}</div>
+                  </div>
+
+                  <div class="review-block">
+                    <div class="review-block__label">学生附件</div>
+                    <div v-if="currentSubmission.file_url" class="attachment-box">
+                      <div class="attachment-box__tools">
+                        <span class="attachment-name">{{ getFileName(currentSubmission.file_url) }}</span>
+                        <el-link :href="currentSubmission.file_url" target="_blank" type="primary">打开附件</el-link>
+                      </div>
+                      <div v-if="getPreviewType(currentSubmission.file_url) === 'image'" class="attachment-preview">
+                        <img :src="currentSubmission.file_url" class="attachment-image" alt="学生作业附件" />
+                      </div>
+                      <div v-else-if="isFramePreview(currentSubmission.file_url)" class="attachment-preview">
+                        <iframe :src="currentSubmission.file_url" class="attachment-frame"></iframe>
+                      </div>
+                      <div v-else class="attachment-fallback">
+                        当前文件类型暂不支持页内预览，请点击“打开附件”查看原文件。
+                      </div>
+                    </div>
+                    <el-empty v-else description="学生未上传附件" :image-size="72" />
+                  </div>
+                </el-card>
+
+                <el-card shadow="never" class="review-card review-card--spaced">
+                  <template #header>
+                    <div class="card-header">
+                      <span>作业要求</span>
+                      <el-tag type="success" effect="plain">老师发布内容</el-tag>
+                    </div>
+                  </template>
+
+                  <el-descriptions :column="2" border class="compact-descriptions">
+                    <el-descriptions-item label="作业标题">{{ currentHomework?.title || currentSubmission.homework_title || '—' }}</el-descriptions-item>
+                    <el-descriptions-item label="截止时间">{{ currentSubmission.homework_deadline || currentHomework?.deadline || '—' }}</el-descriptions-item>
+                  </el-descriptions>
+
+                  <div class="review-block">
+                    <div class="review-block__label">要求说明</div>
+                    <div class="rich-content" v-html="currentSubmission.homework_content || currentHomework?.content || '<p>暂无作业说明</p>'"></div>
+                  </div>
+
+                  <div class="review-block">
+                    <div class="review-block__label">作业附件</div>
+                    <div v-if="currentSubmission.homework_file_url || currentHomework?.file_url" class="attachment-box">
+                      <div class="attachment-box__tools">
+                        <span class="attachment-name">{{ getFileName(currentSubmission.homework_file_url || currentHomework?.file_url) }}</span>
+                        <el-link :href="currentSubmission.homework_file_url || currentHomework?.file_url" target="_blank" type="primary">打开附件</el-link>
+                      </div>
+                    </div>
+                    <el-empty v-else description="该作业未附带模板或参考文件" :image-size="72" />
+                  </div>
+                </el-card>
+              </el-col>
+
+              <el-col :xl="10" :lg="10" :md="24" :sm="24" :xs="24">
+                <el-card shadow="never" class="review-card sticky-review-card">
+                  <template #header>
+                    <div class="card-header card-header--space">
+                      <div>
+                        <div class="section-title">在线批改</div>
+                        <div class="section-subtitle">支持评语、分点批注和打分。</div>
+                      </div>
+                      <el-tag v-if="currentSubmission.review_time" type="success" effect="plain">
+                        上次批改：{{ currentSubmission.review_time }}
+                      </el-tag>
+                    </div>
+                  </template>
+
+                  <el-form label-width="82px">
+                    <el-form-item label="得分">
+                      <el-input-number
+                        v-model="reviewForm.score"
+                        :min="0"
+                        :max="100"
+                        :precision="1"
+                        controls-position="right"
+                        style="width: 100%"
+                      />
+                    </el-form-item>
+                    <el-form-item label="评语">
+                      <editor v-model="reviewForm.reviewComment" :min-height="220" />
+                    </el-form-item>
+                  </el-form>
+
+                  <div class="annotation-header">
+                    <div>
+                      <div class="section-title">分点批注</div>
+                      <div class="section-subtitle">可逐条写出问题、亮点和修改建议。</div>
+                    </div>
+                    <el-button type="primary" plain icon="Plus" @click="addAnnotation">新增批注</el-button>
+                  </div>
+
+                  <div v-if="reviewForm.reviewAnnotations.length" class="annotation-list">
+                    <div v-for="(item, index) in reviewForm.reviewAnnotations" :key="index" class="annotation-item">
+                      <div class="annotation-item__top">
+                        <span>批注 {{ index + 1 }}</span>
+                        <el-button link type="danger" icon="Delete" @click="removeAnnotation(index)">删除</el-button>
+                      </div>
+                      <el-input v-model="item.title" placeholder="批注标题，如：结构、格式、思路" maxlength="50" show-word-limit />
+                      <el-input
+                        v-model="item.content"
+                        type="textarea"
+                        :rows="4"
+                        placeholder="请输入具体批注内容"
+                        maxlength="300"
+                        show-word-limit
+                      />
+                    </div>
+                  </div>
+                  <el-empty v-else description="还没有分点批注，可点击右上角新增。" :image-size="72" />
+
+                  <div class="review-actions">
+                    <el-button type="primary" :loading="saveLoading" @click="saveReview">保存批改</el-button>
+                    <el-button @click="resetReviewToCurrent">恢复当前内容</el-button>
+                  </div>
+                </el-card>
+              </el-col>
+            </el-row>
           </template>
-        </el-table-column>
-        <el-table-column label="分数" align="center" width="140">
-          <template #default="scope">
-            <el-input-number v-model="scope.row._score" :min="0" :max="100" :precision="1" size="small" controls-position="right" />
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" align="center" width="80">
-          <template #default="scope">
-            <el-tag :type="scope.row.status === '1' ? 'success' : 'info'">{{ scope.row.status === '1' ? '已批改' : '未批改' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" align="center" width="100">
-          <template #default="scope">
-            <el-button link type="primary" size="small" @click="confirmGrade(scope.row)">确认打分</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
 
 <script setup name="TeachingTeacherHomework">
-import { listMyTask } from "@/api/teaching/teacher";
-import { listHomework, addHomework, updateHomework, delHomework, getSubmissionList, gradeHomework } from "@/api/teaching/teacher";
+import {
+  addHomework,
+  delHomework,
+  getSubmissionList,
+  gradeHomework,
+  listHomework,
+  listMyTask,
+  updateHomework
+} from "@/api/teaching/teacher";
 
 const route = useRoute();
 const { proxy } = getCurrentInstance();
 
 const taskList = ref([]);
-const taskLoading = ref(true);
+const taskLoading = ref(false);
 const currentTask = ref(null);
 
 const hwList = ref([]);
@@ -125,29 +330,93 @@ const hwRules = reactive({
   deadline: [{ required: true, message: "截止时间不能为空", trigger: "change" }]
 });
 
+const currentHomework = ref(null);
 const gradeOpen = ref(false);
-const subList = ref([]);
 const subLoading = ref(false);
+const saveLoading = ref(false);
+const subList = ref([]);
+const selectedSubmissionId = ref(undefined);
+const reviewForm = reactive({
+  score: null,
+  reviewComment: "",
+  reviewAnnotations: []
+});
+
+const currentSubmission = computed(() => {
+  return subList.value.find((item) => item.id === selectedSubmissionId.value) || null;
+});
+
+function createEmptyAnnotation() {
+  return { title: "", content: "" };
+}
+
+function normalizeAnnotations(list) {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.map((item) => ({
+    title: item?.title || item?.label || "",
+    content: item?.content || item?.comment || ""
+  }));
+}
+
+function resetHwForm() {
+  hwForm.value = {
+    id: undefined,
+    task: currentTask.value?.id,
+    title: "",
+    content: "",
+    deadline: undefined,
+    file_url: ""
+  };
+  nextTick(() => proxy.resetForm("hwFormRef"));
+}
+
+function resetReviewForm() {
+  reviewForm.score = null;
+  reviewForm.reviewComment = "";
+  reviewForm.reviewAnnotations = [];
+}
+
+function fillReviewForm(submission) {
+  if (!submission) {
+    resetReviewForm();
+    return;
+  }
+  reviewForm.score = submission.score != null ? Number(submission.score) : null;
+  reviewForm.reviewComment = submission.review_comment || "";
+  reviewForm.reviewAnnotations = normalizeAnnotations(submission.review_annotations);
+}
+
+function resetReviewToCurrent() {
+  fillReviewForm(currentSubmission.value);
+}
 
 function getTaskList() {
   taskLoading.value = true;
-  listMyTask({ pageNum: 1, pageSize: 999 }).then(res => {
-    taskLoading.value = false;
-    taskList.value = res.data.data || [];
-    const initTaskId = route.query.taskId;
-    if (initTaskId) {
-      const found = taskList.value.find(t => String(t.id) === String(initTaskId));
-      if (found) {
-        currentTask.value = found;
-        hwQuery.taskId = found.id;
+  listMyTask({ pageNum: 1, pageSize: 999 })
+    .then((res) => {
+      taskList.value = res.data.data || [];
+      const initTaskId = route.query.taskId;
+      const targetTask = initTaskId
+        ? taskList.value.find((item) => String(item.id) === String(initTaskId))
+        : taskList.value[0];
+
+      if (targetTask) {
+        currentTask.value = targetTask;
+        hwQuery.taskId = targetTask.id;
         getHwList();
       }
-    }
-  });
+    })
+    .finally(() => {
+      taskLoading.value = false;
+    });
 }
 
 function handleTaskChange(row) {
-  if (!row) return;
+  if (!row) {
+    return;
+  }
   currentTask.value = row;
   hwQuery.taskId = row.id;
   hwQuery.pageNum = 1;
@@ -155,84 +424,417 @@ function handleTaskChange(row) {
 }
 
 function getHwList() {
-  if (!hwQuery.taskId) return;
+  if (!hwQuery.taskId) {
+    return;
+  }
   hwLoading.value = true;
-  listHomework(hwQuery).then(res => {
-    hwLoading.value = false;
-    hwList.value = res.data.data || [];
-    hwTotal.value = res.data.total || 0;
-  });
-}
-
-function resetHwForm() {
-  hwForm.value = { id: undefined, task: currentTask.value?.id, title: undefined, content: "", deadline: undefined, file_url: "" };
-  proxy.resetForm("hwFormRef");
+  listHomework(hwQuery)
+    .then((res) => {
+      hwList.value = res.data.data || [];
+      hwTotal.value = res.data.total || 0;
+    })
+    .finally(() => {
+      hwLoading.value = false;
+    });
 }
 
 function handleAdd() {
   resetHwForm();
-  hwOpen.value = true;
   hwTitle.value = "发布作业";
+  hwOpen.value = true;
 }
 
 function handleUpdate(row) {
   hwForm.value = { ...row };
-  hwOpen.value = true;
   hwTitle.value = "修改作业";
+  hwOpen.value = true;
 }
 
 function submitHwForm() {
-  proxy.$refs["hwFormRef"].validate(valid => {
-    if (valid) {
-      if (hwForm.value.id != undefined) {
-        updateHomework(hwForm.value).then(() => {
-          proxy.$modal.msgSuccess("修改成功");
-          hwOpen.value = false;
-          getHwList();
-        });
-      } else {
-        addHomework(hwForm.value).then(() => {
-          proxy.$modal.msgSuccess("发布成功");
-          hwOpen.value = false;
-          getHwList();
-        });
-      }
+  proxy.$refs.hwFormRef.validate((valid) => {
+    if (!valid) {
+      return;
     }
-  });
-}
-
-function handleDelete(row) {
-  proxy.$modal.confirm('确认删除作业"' + row.title + '"吗？').then(() => {
-    return delHomework(row.id);
-  }).then(() => {
-    proxy.$modal.msgSuccess("删除成功");
-    getHwList();
-  }).catch(() => {});
-}
-
-function handleGrade(row) {
-  gradeOpen.value = true;
-  subLoading.value = true;
-  getSubmissionList(row.id, { pageNum: 1, pageSize: 999 }).then(res => {
-    subLoading.value = false;
-    subList.value = (res.data.data || []).map(s => {
-      s._score = s.score != null ? Number(s.score) : null;
-      return s;
+    const request = hwForm.value.id ? updateHomework(hwForm.value) : addHomework(hwForm.value);
+    request.then(() => {
+      proxy.$modal.msgSuccess(hwForm.value.id ? "修改成功" : "发布成功");
+      hwOpen.value = false;
+      getHwList();
     });
   });
 }
 
-function confirmGrade(row) {
-  if (row._score == null) {
-    proxy.$modal.msgWarning("请输入分数");
+function handleDelete(row) {
+  proxy.$modal
+    .confirm(`确认删除作业“${row.title}”吗？`)
+    .then(() => delHomework(row.id))
+    .then(() => {
+      proxy.$modal.msgSuccess("删除成功");
+      getHwList();
+    })
+    .catch(() => {});
+}
+
+function handleGrade(row) {
+  currentHomework.value = row;
+  gradeOpen.value = true;
+  refreshSubmissionList();
+}
+
+function selectSubmission(row) {
+  selectedSubmissionId.value = row.id;
+  fillReviewForm(row);
+}
+
+function refreshSubmissionList() {
+  if (!currentHomework.value?.id) {
     return;
   }
-  gradeHomework({ submissionId: row.id, score: row._score }).then(() => {
-    proxy.$modal.msgSuccess("打分成功");
-    row.status = "1";
-    row.score = row._score;
-  });
+  subLoading.value = true;
+  const previousId = selectedSubmissionId.value;
+  getSubmissionList(currentHomework.value.id, { pageNum: 1, pageSize: 999 })
+    .then((res) => {
+      subList.value = (res.data.data || []).map((item) => ({
+        ...item,
+        review_annotations: normalizeAnnotations(item.review_annotations)
+      }));
+      const nextSelected = subList.value.find((item) => item.id === previousId) || subList.value[0];
+      selectedSubmissionId.value = nextSelected?.id;
+      fillReviewForm(nextSelected || null);
+    })
+    .finally(() => {
+      subLoading.value = false;
+    });
+}
+
+function addAnnotation() {
+  reviewForm.reviewAnnotations.push(createEmptyAnnotation());
+}
+
+function removeAnnotation(index) {
+  reviewForm.reviewAnnotations.splice(index, 1);
+}
+
+function formatDateTime(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function saveReview() {
+  if (!currentSubmission.value) {
+    proxy.$modal.msgWarning("请先选择一份学生提交记录");
+    return;
+  }
+  if (reviewForm.score == null) {
+    proxy.$modal.msgWarning("请输入本次批改分数");
+    return;
+  }
+
+  const payload = {
+    submissionId: currentSubmission.value.id,
+    score: reviewForm.score,
+    reviewComment: reviewForm.reviewComment || "",
+    reviewAnnotations: reviewForm.reviewAnnotations.filter((item) => item.title || item.content)
+  };
+
+  saveLoading.value = true;
+  gradeHomework(payload)
+    .then(() => {
+      const submission = currentSubmission.value;
+      if (submission) {
+        submission.score = payload.score;
+        submission.status = "1";
+        submission.review_comment = payload.reviewComment;
+        submission.review_annotations = payload.reviewAnnotations;
+        submission.review_time = formatDateTime(new Date());
+      }
+      proxy.$modal.msgSuccess("批改已保存");
+    })
+    .finally(() => {
+      saveLoading.value = false;
+    });
+}
+
+function getFileName(url) {
+  if (!url) {
+    return "未命名文件";
+  }
+  const cleanUrl = String(url).split("?")[0];
+  const name = cleanUrl.split("/").pop();
+  return decodeURIComponent(name || "未命名文件");
+}
+
+function getPreviewType(url) {
+  if (!url) {
+    return "none";
+  }
+  const cleanUrl = String(url).split("?")[0].toLowerCase();
+  const ext = cleanUrl.includes(".") ? cleanUrl.split(".").pop() : "";
+  if (["png", "jpg", "jpeg", "gif", "bmp", "webp"].includes(ext)) {
+    return "image";
+  }
+  if (ext === "pdf") {
+    return "pdf";
+  }
+  if (["txt", "md", "csv", "json", "log"].includes(ext)) {
+    return "text";
+  }
+  return "other";
+}
+
+function isFramePreview(url) {
+  return ["pdf", "text"].includes(getPreviewType(url));
 }
 
 getTaskList();
 </script>
+
+<style scoped>
+.teacher-homework-page {
+  min-height: calc(100vh - 84px);
+}
+
+.page-card {
+  border-radius: 16px;
+}
+
+.task-card :deep(.el-card__body) {
+  padding-top: 0;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-header--space {
+  justify-content: space-between;
+}
+
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2a37;
+}
+
+.section-subtitle {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #7a8699;
+  line-height: 1.6;
+}
+
+.review-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 680px;
+}
+
+.review-sidebar,
+.review-main {
+  min-height: 0;
+}
+
+.review-sidebar {
+  padding: 18px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #f7fbff 0%, #eef4ff 100%);
+  border: 1px solid #dce8f8;
+}
+
+.review-sidebar__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.submission-card {
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #d6deea;
+  background: #fff;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.submission-card:hover,
+.submission-card.is-active {
+  border-color: #409eff;
+  box-shadow: 0 10px 24px rgba(64, 158, 255, 0.14);
+  transform: translateY(-1px);
+}
+
+.submission-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.submission-card__name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2a37;
+}
+
+.submission-card__meta {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.8;
+}
+
+.review-card {
+  border-radius: 18px;
+}
+
+.review-card--spaced {
+  margin-top: 16px;
+}
+
+.sticky-review-card {
+  position: sticky;
+  top: 0;
+}
+
+.compact-descriptions {
+  margin-bottom: 18px;
+}
+
+.review-block + .review-block {
+  margin-top: 18px;
+}
+
+.review-block__label {
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.submission-content {
+  min-height: 140px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5eaf3;
+  color: #334155;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+.rich-content {
+  min-height: 120px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5eaf3;
+  color: #334155;
+  line-height: 1.8;
+}
+
+.attachment-box {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #e4ebf5;
+  background: #fff;
+}
+
+.attachment-box__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.attachment-name {
+  font-size: 13px;
+  color: #374151;
+  word-break: break-all;
+}
+
+.attachment-preview {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid #e5eaf3;
+  background: #f8fafc;
+}
+
+.attachment-image {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  background: #f8fafc;
+}
+
+.attachment-frame {
+  width: 100%;
+  height: 420px;
+  border: 0;
+  background: #fff;
+}
+
+.attachment-fallback {
+  padding: 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #6b7280;
+  line-height: 1.7;
+}
+
+.annotation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.annotation-list {
+  display: grid;
+  gap: 12px;
+}
+
+.annotation-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5eaf3;
+}
+
+.annotation-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+@media (max-width: 1200px) {
+  .review-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .sticky-review-card {
+    position: static;
+  }
+}
+</style>

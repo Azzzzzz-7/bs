@@ -51,7 +51,11 @@ export function submitStudentHomework(data) {
   return request({
     url: '/teaching/student/homework/submit',
     method: 'post',
-    data: data
+    data: data,
+    headers: {
+      'Content-Type': 'multipart/form-data',
+      repeatSubmit: false
+    }
   })
 }
 
@@ -60,7 +64,14 @@ export function listStudentMaterial(query) {
 }
 
 export function downloadMaterial(id) {
-  return request({ url: '/teaching/student/material/' + id + '/download', method: 'put' })
+  return request({
+    url: '/teaching/student/material/' + id + '/download',
+    method: 'put',
+    responseType: 'blob',
+    headers: {
+      repeatSubmit: false
+    }
+  })
 }
 
 export function listNotice(query) {

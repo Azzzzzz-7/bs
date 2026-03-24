@@ -4,6 +4,7 @@ from django.db.models import Count, Avg, Q, OuterRef, Subquery
 import io
 from django.http import HttpResponse
 from django.http.response import JsonResponse
+from django.utils import timezone
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
@@ -12,6 +13,7 @@ from teaching.serializers import (
     TeacherTaskSerializer, TaskStudentScoreSerializer, TaskStudentClassInfoSerializer, HomeworkSerializer,
     HomeworkSubmissionSerializer
 )
+from teaching.utils.score_records import ensure_task_score_records
 from utils.myResFormat import ResultJson, ResultCode
 from web.models import SystemUser, SystemDept
 from web.paginator import StandardResultsSetPagination
@@ -51,7 +53,8 @@ class TaskStudentView(APIView):
         if not task:
             return JsonResponse(ResultJson(ret=(500, '任务不存在或无权访问', None)).result)
 
-        qs = Score.objects.filter(task=task).select_related('student')
+        ensure_task_score_records(task)
+        qs = Score.objects.filter(task=task).select_related('student').order_by('student__username')
 
         paginator = StandardResultsSetPagination()
         data = paginator.paginate_queryset_count(qs, request, view=self, serializer=TaskStudentScoreSerializer)
@@ -108,6 +111,7 @@ class SubmitScoreView(APIView):
         if not task:
             return JsonResponse(ResultJson(ret=(500, '任务不存在或无权操作', None)).result)
 
+        ensure_task_score_records(task)
         operator = SystemUser.objects.filter(userId=userId).first()
 
         for item in studentScores:
@@ -155,12 +159,12 @@ class SubmitScoreView(APIView):
 class ScoreExportView(APIView):
 
     @permAuth("teaching:teacher:score:export")
-    def get(self, request: Request, *args, **kwargs):
+    def _build_response(self, request: Request):
         import pandas as pd
         user_info = request.headers.user_info
         userId = user_info.get('user', {}).get('userId', '')
 
-        taskId = request.GET.get('taskId')
+        taskId = request.data.get('taskId') or request.GET.get('taskId')
         if not taskId:
             return JsonResponse(ResultJson(ret=(500, '缺少taskId', None)).result)
 
@@ -187,6 +191,14 @@ class ScoreExportView(APIView):
         response = HttpResponse(buf.getvalue(), content_type='application/vnd.ms-excel')
         response['Content-Disposition'] = 'attachment; filename=score_report.xlsx'
         return response
+
+    @permAuth("teaching:teacher:score:export")
+    def get(self, request: Request, *args, **kwargs):
+        return self._build_response(request)
+
+    @permAuth("teaching:teacher:score:export")
+    def post(self, request: Request, *args, **kwargs):
+        return self._build_response(request)
 
 
 class CourseHomeworkView(APIView):
@@ -273,7 +285,7 @@ class HomeworkSubmissionListView(APIView):
         if not hw:
             return JsonResponse(ResultJson(ret=(500, '作业不存在或无权访问', None)).result)
 
-        qs = HomeworkSubmission.objects.filter(homework=hw).select_related('student')
+        qs = HomeworkSubmission.objects.filter(homework=hw).select_related('student', 'homework').order_by('-create_time')
 
         paginator = StandardResultsSetPagination()
         data = paginator.paginate_queryset_count(qs, request, view=self, serializer=HomeworkSubmissionSerializer)

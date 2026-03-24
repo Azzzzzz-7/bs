@@ -4,6 +4,7 @@ from datetime import datetime
 
 from django.conf import settings
 from django.db.models import F, Q
+from django.http import FileResponse
 from django.http.response import JsonResponse
 from rest_framework.request import Request
 from rest_framework.views import APIView
@@ -17,6 +18,38 @@ from web.system.views import permAuth
 
 UPLOAD_DIR = os.path.join(settings.BASE_DIR, 'media', 'material')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+MATERIAL_FOLDER_MAP = {
+    '1': {'key': 'courseware', 'label': '课件'},
+    '2': {'key': 'homework-template', 'label': '作业模板'},
+    '3': {'key': 'extended-reading', 'label': '拓展阅读'},
+}
+
+
+def _normalize_material_type(material_type: str) -> str:
+    value = str(material_type or '1')
+    return value if value in MATERIAL_FOLDER_MAP else '1'
+
+
+def _get_material_folder_key(material_type: str) -> str:
+    return MATERIAL_FOLDER_MAP[_normalize_material_type(material_type)]['key']
+
+
+def _resolve_material_file_path(file_url: str) -> str:
+    relative_path = (file_url or '').lstrip('/\\')
+    file_path = os.path.abspath(os.path.join(settings.BASE_DIR, relative_path))
+    media_root = os.path.abspath(os.path.join(settings.BASE_DIR, 'media'))
+    if os.path.commonpath([media_root, file_path]) != media_root:
+        return ''
+    return file_path
+
+
+def _build_download_name(material: TeachingMaterial, file_path: str) -> str:
+    ext = os.path.splitext(file_path)[1]
+    title = (material.title or '').strip()
+    if title and ext and not title.lower().endswith(ext.lower()):
+        return f'{title}{ext}'
+    return title or os.path.basename(file_path)
 
 
 class TeacherMaterialView(APIView):
@@ -49,7 +82,7 @@ class TeacherMaterialView(APIView):
 
         taskId = request.POST.get('taskId') or request.data.get('taskId')
         title = request.POST.get('title') or request.data.get('title', '')
-        mat_type = request.POST.get('type') or request.data.get('type', '1')
+        mat_type = _normalize_material_type(request.POST.get('type') or request.data.get('type', '1'))
 
         task = TeachingTask.objects.filter(id=taskId, teacher__userId=userId).first()
         if not task:
@@ -69,8 +102,9 @@ class TeacherMaterialView(APIView):
 
         ext = os.path.splitext(file.name)[1]
         filename = f"{uuid.uuid4().hex}{ext}"
+        folder_key = _get_material_folder_key(mat_type)
         date_dir = datetime.now().strftime('%Y%m%d')
-        save_dir = os.path.join(UPLOAD_DIR, date_dir)
+        save_dir = os.path.join(UPLOAD_DIR, folder_key, date_dir)
         os.makedirs(save_dir, exist_ok=True)
         save_path = os.path.join(save_dir, filename)
 
@@ -78,7 +112,7 @@ class TeacherMaterialView(APIView):
             for chunk in file.chunks():
                 f.write(chunk)
 
-        file_url = f'/media/material/{date_dir}/{filename}'
+        file_url = f'/media/material/{folder_key}/{date_dir}/{filename}'
 
         permission_type = request.POST.get('permission_type') or request.data.get('permission_type', '1')
 
@@ -166,12 +200,18 @@ class StudentMaterialDownloadView(APIView):
             if not StudentCourse.objects.filter(task=material.task, student__userId=userId).exists():
                 return JsonResponse(ResultJson(ret=(500, '无权下载该资料', None)).result)
 
+        file_path = _resolve_material_file_path(material.file_url)
+        if not file_path or not os.path.isfile(file_path):
+            return JsonResponse(ResultJson(ret=(500, '\u8d44\u6599\u6587\u4ef6\u4e0d\u5b58\u5728', None)).result)
+
         TeachingMaterial.objects.filter(id=pk).update(download_count=F('download_count') + 1)
         from web.models import SystemUser
         student = SystemUser.objects.filter(userId=userId).first()
         if student:
             MaterialLog.objects.create(material_id=pk, student=student)
-        return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
+        response = FileResponse(open(file_path, 'rb'), as_attachment=True, filename=_build_download_name(material, file_path))
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+        return response
 
 
 class RecommendMaterialView(APIView):

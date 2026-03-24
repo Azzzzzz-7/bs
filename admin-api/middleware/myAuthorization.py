@@ -19,11 +19,18 @@ class CacheKeys:
 class Authorization:
 
     @staticmethod
+    def normalize_token(raw_token):
+        token = str(raw_token or "").strip()
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+        return token
+
+    @staticmethod
     def get_user_info(request):
         """从header中获取访问人员信息放在header中"""
         RedisClient = get_redis_connection()
 
-        token = request.headers.get(CacheKeys.TOKEN_NAME, '')
+        token = Authorization.normalize_token(request.headers.get(CacheKeys.TOKEN_NAME, ''))
 
         if not token:
             setattr(request.headers, "user_info", {})

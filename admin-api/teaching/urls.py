@@ -7,7 +7,7 @@ from teaching.views import (
     TeacherTaskView, TaskStudentView, TaskClassInfoView, SubmitScoreView, ScoreExportView, ScoreStatsView,
     CourseHomeworkView, HomeworkDetailView, HomeworkSubmissionListView, HomeworkGradeView,
     HomeworkResultView, TaskConfirmView,
-    TeacherSignTaskView, TeacherAttendanceListView, StudentSignView, StudentAttendanceLogView,
+    TeacherSignTaskView, TeacherAttendanceListView, StudentSignView, StudentSignStateView, StudentAttendanceLogView,
     AttendanceQRGenerateView, AttendanceQRScanView, AttendanceImportView, AttendanceTemplateView,
     AttendanceStatsView, AttendanceExportView,
     TeacherMaterialView, TeacherMaterialDetailView, StudentMaterialView, StudentMaterialDownloadView, RecommendMaterialView,
@@ -60,6 +60,7 @@ urlpatterns = [
     path('teacher/attendance/start', TeacherSignTaskView.as_view()),
     path('teacher/attendance/list', TeacherAttendanceListView.as_view()),
     path('student/attendance/sign', StudentSignView.as_view()),
+    path('student/attendance/state', StudentSignStateView.as_view()),
     path('student/attendance/log', StudentAttendanceLogView.as_view()),
 
     path('teacher/attendance/qr/generate', AttendanceQRGenerateView.as_view()),

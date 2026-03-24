@@ -163,8 +163,14 @@ class HomeworkSerializer(serializers.ModelSerializer):
 class HomeworkSubmissionSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
+    review_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     student_name = serializers.CharField(source='student.nickName', read_only=True)
     username = serializers.CharField(source='student.username', read_only=True)
+    student_id = serializers.CharField(source='student.userId', read_only=True)
+    homework_title = serializers.CharField(source='homework.title', read_only=True)
+    homework_content = serializers.CharField(source='homework.content', read_only=True)
+    homework_file_url = serializers.CharField(source='homework.file_url', read_only=True)
+    homework_deadline = serializers.DateTimeField(source='homework.deadline', format='%Y-%m-%d %H:%M:%S', read_only=True)
 
     class Meta:
         model = HomeworkSubmission
@@ -201,6 +207,11 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
     my_status = serializers.SerializerMethodField()
     my_score = serializers.SerializerMethodField()
     my_submission_time = serializers.SerializerMethodField()
+    my_content = serializers.SerializerMethodField()
+    my_file_url = serializers.SerializerMethodField()
+    my_review_comment = serializers.SerializerMethodField()
+    my_review_annotations = serializers.SerializerMethodField()
+    my_review_time = serializers.SerializerMethodField()
 
     class Meta(HomeworkSerializer.Meta):
         pass
@@ -234,6 +245,36 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
         if not sub:
             return None
         return sub.create_time.strftime('%Y-%m-%d %H:%M:%S') if sub.create_time else None
+
+    def get_my_content(self, obj):
+        sub = self._get_submission(obj)
+        if not sub:
+            return ""
+        return sub.content or ""
+
+    def get_my_file_url(self, obj):
+        sub = self._get_submission(obj)
+        if not sub:
+            return ""
+        return sub.file_url or ""
+
+    def get_my_review_comment(self, obj):
+        sub = self._get_submission(obj)
+        if not sub:
+            return ""
+        return sub.review_comment or ""
+
+    def get_my_review_annotations(self, obj):
+        sub = self._get_submission(obj)
+        if not sub:
+            return []
+        return sub.review_annotations or []
+
+    def get_my_review_time(self, obj):
+        sub = self._get_submission(obj)
+        if not sub or not sub.review_time:
+            return None
+        return sub.review_time.strftime('%Y-%m-%d %H:%M:%S')
 
 
 class CourseAdjustmentSerializer(serializers.ModelSerializer):

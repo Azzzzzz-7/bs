@@ -1,3 +1,8 @@
+import os
+import uuid
+from datetime import datetime
+
+from django.conf import settings
 from django.http.response import JsonResponse
 from rest_framework.request import Request
 from rest_framework.views import APIView
@@ -5,9 +10,13 @@ from rest_framework.views import APIView
 from teaching.models import StudentCourse, Score, TeachingTask, Homework, HomeworkSubmission
 from web.models import SystemUser
 from teaching.serializers import StudentCourseSerializer, ScoreSerializer, TeachingTaskSerializer, StudentHomeworkListSerializer
+from teaching.utils.score_records import ensure_student_score_records
 from utils.myResFormat import ResultJson, ResultCode
 from web.paginator import StandardResultsSetPagination
 from web.system.views import permAuth
+
+HOMEWORK_UPLOAD_DIR = os.path.join(settings.MEDIA_ROOT, 'homework')
+os.makedirs(HOMEWORK_UPLOAD_DIR, exist_ok=True)
 
 
 class MyCourseView(APIView):
@@ -37,7 +46,13 @@ class MyScoreView(APIView):
         user_info = request.headers.user_info
         userId = user_info.get('user', {}).get('userId', '')
 
-        qs = Score.objects.filter(student__userId=userId).select_related('task', 'task__course')
+        student = SystemUser.objects.filter(userId=userId).first()
+        if not student:
+            return JsonResponse(ResultJson(ret=(500, '瀛︾敓淇℃伅涓嶅瓨鍦?, None)).result)
+
+        ensure_student_score_records(student)
+
+        qs = Score.objects.filter(student=student).select_related('task', 'task__course').order_by('-task__semester', 'task__course__code')
 
         semester = request.GET.get('semester')
         if semester:
@@ -122,6 +137,34 @@ class StudentHomeworkView(APIView):
 
 class StudentSubmitHomeworkView(APIView):
 
+    @staticmethod
+    def _save_homework_file(upload_file) -> str:
+        ext = os.path.splitext(upload_file.name)[1]
+        filename = f"{uuid.uuid4().hex}{ext}"
+        date_dir = datetime.now().strftime('%Y%m%d')
+        save_dir = os.path.join(HOMEWORK_UPLOAD_DIR, date_dir)
+        os.makedirs(save_dir, exist_ok=True)
+        save_path = os.path.join(save_dir, filename)
+
+        with open(save_path, 'wb') as f:
+            for chunk in upload_file.chunks():
+                f.write(chunk)
+
+        return f'/media/homework/{date_dir}/{filename}'
+
+    @staticmethod
+    def _delete_homework_file(file_url: str) -> None:
+        if not file_url or not file_url.startswith('/media/homework/'):
+            return
+
+        media_root = os.path.abspath(settings.MEDIA_ROOT)
+        relative_path = file_url[len('/media/'):]
+        file_path = os.path.abspath(os.path.join(media_root, relative_path))
+        if os.path.commonpath([media_root, file_path]) != media_root:
+            return
+        if os.path.isfile(file_path):
+            os.remove(file_path)
+
     @permAuth("teaching:student:homework:submit")
     def post(self, request: Request, *args, **kwargs):
         user_info = request.headers.user_info
@@ -133,7 +176,6 @@ class StudentSubmitHomeworkView(APIView):
 
         homeworkId = request.data.get('homeworkId')
         content = request.data.get('content', '')
-        file_url = request.data.get('file_url', '')
 
         if not homeworkId:
             return JsonResponse(ResultJson(ret=(500, '缺少homeworkId', None)).result)
@@ -145,9 +187,20 @@ class StudentSubmitHomeworkView(APIView):
         if not StudentCourse.objects.filter(task=hw.task, student=student).exists():
             return JsonResponse(ResultJson(ret=(500, '您未选修该课程', None)).result)
 
-        sub, created = HomeworkSubmission.objects.update_or_create(
+        old_submission = HomeworkSubmission.objects.filter(homework=hw, student=student).first()
+        old_file_url = old_submission.file_url if old_submission else ''
+        file_url = request.data.get('file_url', old_file_url)
+        upload_file = request.FILES.get('file')
+
+        if upload_file:
+            file_url = self._save_homework_file(upload_file)
+
+        HomeworkSubmission.objects.update_or_create(
             homework=hw, student=student,
             defaults={'content': content, 'file_url': file_url}
         )
+
+        if old_file_url and old_file_url != file_url:
+            self._delete_homework_file(old_file_url)
 
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)

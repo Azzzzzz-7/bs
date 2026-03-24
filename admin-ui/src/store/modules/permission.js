@@ -150,10 +150,14 @@ export function filterDynamicRoutes(routes) {
 }
 
 export const loadView = (view) => {
+  const viewAliasMap = {
+    'teaching/teacher/material/index': 'teaching/teacher/material/folderIndex'
+  }
+  const normalizedView = viewAliasMap[view] || view
   let res
   for (const path in modules) {
     const dir = path.split('views/')[1].split('.vue')[0]
-    if (dir === view) {
+    if (dir === normalizedView) {
       res = () => modules[path]()
     }
   }

@@ -51,7 +51,7 @@ services:
     ports:
       - "80:80"
     volumes:
-      - ./dist:/usr/share/nginx/html
+      - ./admin-ui/dist:/usr/share/nginx/html
       - ./nginx.conf:/etc/nginx/nginx.conf
       - ./admin-api/media:/usr/share/nginx/media
     depends_on:

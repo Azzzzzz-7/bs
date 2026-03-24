@@ -25,13 +25,22 @@
       <el-table-column label="学期" align="center" prop="semester" />
       <el-table-column label="课程名称" align="center" prop="course_name" :show-overflow-tooltip="true" />
       <el-table-column label="课程代码" align="center" prop="course_code" />
-      <el-table-column label="平时成绩" align="center" prop="dailyScore" />
-      <el-table-column label="期末成绩" align="center" prop="examScore" />
+      <el-table-column label="平时成绩" align="center" prop="dailyScore">
+        <template #default="scope">
+          <span>{{ scope.row.dailyScore ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="期末成绩" align="center" prop="examScore">
+        <template #default="scope">
+          <span>{{ scope.row.examScore ?? '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="总评成绩" align="center" prop="totalScore">
         <template #default="scope">
-          <span :style="{ color: scope.row.totalScore < 60 ? '#F56C6C' : '#67C23A', fontWeight: 'bold' }">
+          <span v-if="scope.row.totalScore != null" :style="{ color: scope.row.totalScore < 60 ? '#F56C6C' : '#67C23A', fontWeight: 'bold' }">
             {{ scope.row.totalScore }}
           </span>
+          <span v-else>—</span>
         </template>
       </el-table-column>
     </el-table>
@@ -69,8 +78,8 @@ function getList() {
   loading.value = true;
   listMyScore(queryParams.value).then(res => {
     loading.value = false;
-    dataList.value = res.data.data;
-    total.value = res.data.total;
+    dataList.value = res.data.data || [];
+    total.value = res.data.total || 0;
   });
 }
 

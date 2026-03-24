@@ -57,7 +57,17 @@ class LogMiddleware(MiddlewareMixin):
     def process_response(self, request, response):  # 基于请求响应
         duration = time.time() - getattr(request.headers, "my-duration")
         uid = getattr(request.headers, "uid")
-        self.recordsResponse(uid, request.get_full_path(), response.content.decode(), duration)
+        if getattr(response, "streaming", False):
+            content_type = response.get("Content-Type", "")
+            disposition = response.get("Content-Disposition", "")
+            response_body = f"<streaming response status={response.status_code} content_type={content_type} content_disposition={disposition}>"
+        else:
+            content = getattr(response, "content", b"")
+            if isinstance(content, bytes):
+                response_body = content.decode("utf-8", errors="replace")
+            else:
+                response_body = str(content)
+        self.recordsResponse(uid, request.get_full_path(), response_body, duration)
         return response
 
     @classmethod

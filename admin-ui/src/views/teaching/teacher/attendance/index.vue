@@ -29,7 +29,12 @@
                 <el-option v-for="w in 20" :key="w" :label="'第' + w + '周'" :value="w" />
               </el-select>
             </el-col>
-            <el-col :span="6">
+            <el-col :span="5">
+              <el-select v-model="signMode" placeholder="签到方式" style="width: 100%">
+                <el-option v-for="item in signModeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-col>
+            <el-col :span="5">
               <el-date-picker
                 v-model="attendanceDate"
                 type="date"
@@ -38,7 +43,7 @@
                 style="width: 100%"
               />
             </el-col>
-            <el-col :span="14">
+            <el-col :span="10">
               <el-button
                 type="success"
                 icon="Bell"
@@ -47,6 +52,17 @@
                 v-hasPermi="['teaching:teacher:attendance:start']"
               >
                 发起签到
+              </el-button>
+              <el-button
+                type="primary"
+                plain
+                icon="Share"
+                :loading="qrLoading"
+                v-if="signState?.mode === 'qr'"
+                @click="handleGenerateQr()"
+                v-hasPermi="['teaching:teacher:attendance:start']"
+              >
+                生成二维码
               </el-button>
               <el-button type="primary" icon="Search" :disabled="!currentTask" @click="getAttList">查询</el-button>
               <el-button
@@ -77,10 +93,42 @@
             </el-col>
           </el-row>
 
+          <el-card
+            v-if="signMode === 'gesture' && !signState"
+            shadow="never"
+            class="mb8"
+            style="background: #fff9f0; border-color: #f3d19e"
+          >
+            <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px">
+              <div style="display: flex; flex-direction: column; gap: 10px">
+                <div style="font-size: 16px; font-weight: 600; color: #303133">请先绘制本次签到手势答案</div>
+                <div style="color: #606266">老师绘制的九宫格轨迹会作为本次签到标准，学生必须按相同轨迹签到。</div>
+                <div style="color: #e6a23c">当前已绘制 {{ gestureDraft.length }} 个点，至少连接 4 个点</div>
+                <div>
+                  <el-button plain @click="clearGestureDraft">重绘手势</el-button>
+                </div>
+              </div>
+              <GesturePattern v-model="gestureDraft" />
+            </div>
+          </el-card>
+
           <el-card v-if="signState" shadow="hover" class="mb8" style="text-align: center; background: #f0f9eb">
             <div style="font-size: 14px; color: #67c23a; margin-bottom: 8px">签到进行中</div>
-            <div style="font-size: 64px; font-weight: bold; letter-spacing: 16px; color: #409eff">{{ signState.code }}</div>
-            <div style="font-size: 20px; color: #e6a23c; margin-top: 8px">剩余时间 {{ countdownText }}</div>
+            <div style="font-size: 16px; color: #303133; margin-bottom: 12px">当前方式：{{ modeLabel(signState.mode) }}</div>
+            <div v-if="signState.mode === 'code'" style="font-size: 64px; font-weight: bold; letter-spacing: 16px; color: #409eff">
+              {{ signState.code }}
+            </div>
+            <div v-else-if="signState.mode === 'gesture'" style="display: flex; flex-direction: column; align-items: center; gap: 12px">
+              <GesturePattern :model-value="signState.gesture" readonly />
+              <div style="color: #606266">请学生按照老师展示的九宫格手势进行签到</div>
+            </div>
+            <div v-else style="display: flex; flex-direction: column; align-items: center; gap: 12px">
+              <div style="color: #606266">当前为二维码签到，请学生扫码完成签到</div>
+              <el-button type="primary" plain :loading="qrLoading" @click="handleGenerateQr()">
+                {{ qrState ? "查看签到二维码" : "生成签到二维码" }}
+              </el-button>
+            </div>
+            <div style="font-size: 20px; color: #e6a23c; margin-top: 12px">剩余时间 {{ countdownText }}</div>
           </el-card>
 
           <el-card shadow="never" class="mb8" style="background: #f8fbff">
@@ -150,7 +198,7 @@
 
     <el-dialog title="导入考勤 Excel" v-model="upload.open" width="420px" append-to-body>
       <div style="margin-bottom: 12px; color: #999; font-size: 13px">
-        Excel 列示例：学号（必填）、姓名（可选）、状态（可选，支持 出勤/迟到/早退/旷课/请假；默认出勤）
+        请导入模板格式 Excel。列示例：学号（必填）、姓名（可选）、状态（可选，支持 出勤/迟到/早退/旷课/请假；默认出勤），不要直接导入“导出报表”文件。
       </div>
       <el-upload
         ref="uploadRef"
@@ -161,6 +209,8 @@
         :data="upload.data"
         :auto-upload="false"
         :before-upload="beforeUpload"
+        :on-change="handleUploadFileChange"
+        :on-remove="handleUploadFileRemove"
         :on-success="handleUploadSuccess"
         :on-error="handleUploadError"
         drag
@@ -169,8 +219,39 @@
         <div>将文件拖到此处，或 <em>点击上传</em></div>
       </el-upload>
       <template #footer>
-        <el-button @click="upload.open = false">取消</el-button>
+        <el-button @click="closeUploadDialog">取消</el-button>
         <el-button type="primary" @click="submitUpload">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="签到二维码" v-model="qrDialogOpen" width="420px" append-to-body>
+      <div v-if="qrState" style="text-align: center">
+        <el-image
+          v-if="qrState.image"
+          :src="qrState.image"
+          fit="contain"
+          style="width: 260px; height: 260px; padding: 12px; border: 1px solid #ebeef5; border-radius: 12px; background: #fff"
+        />
+        <el-alert
+          v-else
+          :title="qrState.imageError || '二维码生成失败，请改用签到链接'"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+        <div style="margin-top: 14px; color: #606266">学生扫码后会自动打开签到页并完成签到</div>
+        <div style="margin-top: 8px; color: #e6a23c">剩余时间 {{ countdownText || "00:00" }}</div>
+        <el-input
+          :model-value="qrState.link"
+          type="textarea"
+          :rows="3"
+          readonly
+          style="margin-top: 14px"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="copyQrLink">复制签到链接</el-button>
+        <el-button type="primary" :loading="qrLoading" @click="handleGenerateQr({ silent: true })">重新生成</el-button>
       </template>
     </el-dialog>
   </div>
@@ -179,8 +260,10 @@
 <script setup name="TeachingTeacherAttendance">
 import { ElMessageBox } from "element-plus";
 import { listMyTask } from "@/api/teaching/teacher";
-import { startSign, getSignState, listAttendance, updateAttendance, getAttendanceStats } from "@/api/teaching/attendance";
+import { startSign, getSignState, listAttendance, updateAttendance, getAttendanceStats, generateAttendanceQr } from "@/api/teaching/attendance";
 import { getToken } from "@/utils/auth";
+import { createQrCodeDataUrl } from "@/utils/qrCode";
+import GesturePattern from "@/components/GesturePattern/index.vue";
 
 const { proxy } = getCurrentInstance();
 
@@ -188,11 +271,16 @@ const taskList = ref([]);
 const taskLoading = ref(false);
 const currentTask = ref(null);
 const week = ref(undefined);
+const signMode = ref("code");
+const gestureDraft = ref("");
 const attendanceDate = ref(buildTodayStr());
 
 const signState = ref(null);
 const countdown = ref(0);
 const countdownText = ref("");
+const qrState = ref(null);
+const qrDialogOpen = ref(false);
+const qrLoading = ref(false);
 let timer = null;
 
 const attList = ref([]);
@@ -200,6 +288,7 @@ const attLoading = ref(false);
 const attendanceStats = ref(defaultAttendanceStats());
 
 const uploadRef = ref(null);
+const selectedUploadFile = ref(null);
 const upload = reactive({
   open: false,
   url: import.meta.env.VITE_APP_BASE_API + "/teaching/teacher/attendance/import",
@@ -213,6 +302,12 @@ const statusOptions = [
   { value: "3", label: "早退" },
   { value: "4", label: "旷课" },
   { value: "5", label: "请假" },
+];
+
+const signModeOptions = [
+  { value: "code", label: "签到码" },
+  { value: "qr", label: "二维码" },
+  { value: "gesture", label: "手势" },
 ];
 
 function statusLabel(val) {
@@ -239,6 +334,16 @@ function statusTagType(val) {
   );
 }
 
+function modeLabel(mode) {
+  return (
+    {
+      code: "签到码",
+      qr: "二维码",
+      gesture: "手势",
+    }[String(mode)] || "签到码"
+  );
+}
+
 function getTaskList() {
   taskLoading.value = true;
   listMyTask({ pageNum: 1, pageSize: 999 })
@@ -258,6 +363,9 @@ function handleTaskChange(row) {
   if (!row) return;
   currentTask.value = row;
   signState.value = null;
+  signMode.value = "code";
+  clearGestureDraft();
+  resetQrState();
   clearTimer();
   attendanceStats.value = defaultAttendanceStats();
   checkSignState();
@@ -273,12 +381,22 @@ function checkSignState() {
   getSignState({ taskId: currentTask.value.id }).then((res) => {
     if (res.data) {
       signState.value = res.data;
+      signMode.value = res.data.mode || "code";
+      gestureDraft.value = res.data.mode === "gesture" ? (res.data.gesture || "") : "";
       if (!week.value && res.data.week) {
         week.value = res.data.week;
       }
       startCountdown(res.data.ttl > 0 ? res.data.ttl : 600);
+      if (res.data.mode === "qr") {
+        handleGenerateQr({ silent: true });
+      } else {
+        resetQrState();
+      }
     } else {
       signState.value = null;
+      signMode.value = "code";
+      clearGestureDraft();
+      resetQrState();
       clearTimer();
     }
   });
@@ -289,10 +407,33 @@ function handleStartSign() {
     proxy.$modal.msgError("请先选择课程和周次");
     return;
   }
-  startSign({ taskId: currentTask.value.id, week: week.value }).then((res) => {
+  if (signMode.value === "gesture" && gestureDraft.value.length < 4) {
+    proxy.$modal.msgError("请先绘制至少 4 个点的签到手势");
+    return;
+  }
+
+  const payload = {
+    taskId: currentTask.value.id,
+    week: week.value,
+    signMode: signMode.value,
+  };
+  if (signMode.value === "gesture") {
+    payload.gesture = gestureDraft.value;
+  }
+
+  startSign(payload).then((res) => {
     proxy.$modal.msgSuccess("签到已发起");
-    signState.value = { code: res.data.code };
+    signState.value = res.data;
+    signMode.value = res.data.mode || signMode.value;
+    gestureDraft.value = res.data.mode === "gesture" ? (res.data.gesture || gestureDraft.value) : "";
     startCountdown(res.data.timeout || 600);
+    if (res.data.mode === "qr") {
+      handleGenerateQr({ silent: true }).finally(() => {
+        getAttList();
+      });
+      return;
+    }
+    resetQrState();
     getAttList();
   });
 }
@@ -306,11 +447,17 @@ function startCountdown(seconds) {
     if (countdown.value <= 0) {
       clearTimer();
       signState.value = null;
+      resetQrState();
+      clearGestureDraft();
       countdownText.value = "00:00";
       return;
     }
     updateCountdownText();
   }, 1000);
+}
+
+function clearGestureDraft() {
+  gestureDraft.value = "";
 }
 
 function updateCountdownText() {
@@ -323,6 +470,92 @@ function clearTimer() {
   if (timer) {
     clearInterval(timer);
     timer = null;
+  }
+}
+
+function buildQrLink(token) {
+  const baseUrl = window.location.href.split("#")[0];
+  return `${baseUrl}#/a?t=${token}`;
+}
+
+function resetQrState() {
+  qrState.value = null;
+  qrDialogOpen.value = false;
+}
+
+function handleGenerateQr(options = {}) {
+  const { silent = false } = options;
+  if (!currentTask.value) {
+    if (!silent) {
+      proxy.$modal.msgError("请先选择课程");
+    }
+    return Promise.resolve();
+  }
+  if (!signState.value) {
+    if (!silent) {
+      proxy.$modal.msgError("请先发起签到");
+    }
+    return Promise.resolve();
+  }
+  if (signState.value.mode !== "qr") {
+    if (!silent) {
+      proxy.$modal.msgError("当前签到方式不是二维码");
+    }
+    return Promise.resolve();
+  }
+
+  qrLoading.value = true;
+  return generateAttendanceQr({ taskId: currentTask.value.id })
+    .then((res) => {
+      const token = res?.data?.token;
+      if (!token) {
+        return;
+      }
+
+      const link = buildQrLink(token);
+      let image = "";
+      let imageError = "";
+      try {
+        image = createQrCodeDataUrl(link);
+      } catch (error) {
+        imageError = error?.message || "二维码生成失败，请改用签到链接";
+      }
+
+      qrState.value = {
+        token,
+        expire_seconds: res?.data?.expire_seconds || countdown.value || 600,
+        link,
+        image,
+        imageError,
+      };
+      qrDialogOpen.value = true;
+
+      if (!silent) {
+        proxy.$modal.msgSuccess("二维码已生成");
+      }
+    })
+    .catch((error) => {
+      if (!silent) {
+        return Promise.reject(error);
+      }
+      return null;
+    })
+    .finally(() => {
+      qrLoading.value = false;
+    });
+}
+
+async function copyQrLink() {
+  if (!qrState.value?.link) {
+    proxy.$modal.msgError("暂无可复制的签到链接");
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(qrState.value.link);
+    proxy.$modal.msgSuccess("签到链接已复制");
+  } catch (error) {
+    proxy.$modal.msgError("复制失败，请手动复制");
   }
 }
 
@@ -437,6 +670,7 @@ function handleImport() {
     week: week.value,
   };
   upload.headers = { Authorization: "Bearer " + getToken() };
+  clearUploadSelection();
   upload.open = true;
 }
 
@@ -449,8 +683,32 @@ function beforeUpload(file) {
   return true;
 }
 
+function handleUploadFileChange(file) {
+  selectedUploadFile.value = file?.raw || null;
+  const fileName = String(file?.name || "").toLowerCase();
+  if (fileName.includes("attendance_report")) {
+    proxy.$modal.msgWarning("当前选择的是导出报表文件，导入请使用模板文件或包含学号、姓名、状态列的 Excel");
+  }
+}
+
+function handleUploadFileRemove() {
+  selectedUploadFile.value = null;
+}
+
+function clearUploadSelection() {
+  selectedUploadFile.value = null;
+  if (uploadRef.value) {
+    uploadRef.value.clearFiles();
+  }
+}
+
+function closeUploadDialog() {
+  upload.open = false;
+  clearUploadSelection();
+}
+
 function submitUpload() {
-  if (!uploadRef.value || !uploadRef.value.uploadFiles || uploadRef.value.uploadFiles.length === 0) {
+  if (!selectedUploadFile.value) {
     proxy.$modal.msgError("请先选择 Excel 文件");
     return;
   }
@@ -458,15 +716,13 @@ function submitUpload() {
 }
 
 function handleUploadSuccess(res) {
-  upload.open = false;
-  if (uploadRef.value) {
-    uploadRef.value.clearFiles();
-  }
-
   if (res.code !== 200) {
     proxy.$modal.msgError(res.msg || "导入失败");
     return;
   }
+
+  upload.open = false;
+  clearUploadSelection();
 
   const success = Number(res?.data?.success || 0);
   const fail = Number(res?.data?.fail || 0);
@@ -486,6 +742,12 @@ function handleUploadSuccess(res) {
 function handleUploadError() {
   proxy.$modal.msgError("上传失败，请稍后重试");
 }
+
+watch(signMode, (value) => {
+  if (value !== "gesture" && !signState.value) {
+    clearGestureDraft();
+  }
+});
 
 onBeforeUnmount(() => {
   clearTimer();

@@ -1,12 +1,15 @@
-from teaching.views.student import MyCourseView, MyScoreView, AvailableCourseView, StudentSelectCourseView, StudentHomeworkView, StudentSubmitHomeworkView
+from teaching.views.student_runtime import (
+    MyCourseView, MyScoreView, AvailableCourseView, StudentSelectCourseView, StudentHomeworkView, StudentSubmitHomeworkView
+)
 from teaching.views.admin import TeacherManageView, CourseManageView, TaskAllocView, NoticeManageView, NoticeDetailView, NoticePublishView, StudentImportView, TeacherImportView, TeacherExportView
 from teaching.views.teacher import (
     TeacherTaskView, TaskStudentView, TaskClassInfoView, SubmitScoreView, ScoreExportView, ScoreStatsView,
-    CourseHomeworkView, HomeworkDetailView, HomeworkSubmissionListView, HomeworkGradeView,
+    CourseHomeworkView, HomeworkDetailView,
     HomeworkResultView, TaskConfirmView,
 )
+from teaching.views.homework_review import HomeworkSubmissionListView, HomeworkGradeView
 from teaching.views.attendance import (
-    TeacherSignTaskView, TeacherAttendanceListView, StudentSignView, StudentAttendanceLogView,
+    TeacherSignTaskView, TeacherAttendanceListView, StudentSignView, StudentSignStateView, StudentAttendanceLogView,
     AttendanceQRGenerateView, AttendanceQRScanView, AttendanceImportView, AttendanceTemplateView,
     AttendanceStatsView, AttendanceExportView,
 )

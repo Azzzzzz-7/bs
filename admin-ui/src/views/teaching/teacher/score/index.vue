@@ -10,6 +10,53 @@
       </el-descriptions>
     </el-card>
 
+    <el-card shadow="never" class="mb8">
+      <template #header>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px">
+          <span>成绩分布统计</span>
+          <span style="font-size: 13px; color: #909399">基于当前页面已录入的总评成绩实时统计</span>
+        </div>
+      </template>
+
+      <el-row :gutter="16" class="mb8">
+        <el-col :span="8">
+          <el-card shadow="hover" body-style="padding: 16px">
+            <div style="color: #909399; font-size: 13px">已录入人数</div>
+            <div style="margin-top: 8px; font-size: 28px; font-weight: 700; color: #303133">
+              {{ scoreStats.recorded }}/{{ dataList.length }}
+            </div>
+          </el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="hover" body-style="padding: 16px">
+            <div style="color: #909399; font-size: 13px">平均分</div>
+            <div style="margin-top: 8px; font-size: 28px; font-weight: 700; color: #409EFF">
+              {{ scoreStats.avgText }}
+            </div>
+          </el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="hover" body-style="padding: 16px">
+            <div style="color: #909399; font-size: 13px">及格率</div>
+            <div style="margin-top: 8px; font-size: 28px; font-weight: 700; color: #67C23A">
+              {{ scoreStats.passRateText }}
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-row :gutter="12">
+        <el-col v-for="item in scoreStats.bands" :key="item.key" :span="4">
+          <el-card shadow="hover" body-style="padding: 14px">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+              <span style="font-size: 13px; color: #606266">{{ item.label }}</span>
+              <el-tag :type="item.type">{{ item.count }}人</el-tag>
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+    </el-card>
+
     <el-table v-loading="loading" :data="dataList" border stripe>
       <el-table-column type="index" label="序号" width="60" align="center" />
       <el-table-column label="学号" align="center" prop="username" width="140" />
@@ -76,6 +123,49 @@ const dataList = ref([]);
 const loading = ref(true);
 const submitting = ref(false);
 const dirty = ref(false);
+
+const scoreBandConfig = [
+  { key: "90-100", label: "90-100", min: 90, max: 100, type: "success" },
+  { key: "80-89", label: "80-89", min: 80, max: 90, type: "" },
+  { key: "70-79", label: "70-79", min: 70, max: 80, type: "warning" },
+  { key: "60-69", label: "60-69", min: 60, max: 70, type: "info" },
+  { key: "0-59", label: "0-59", min: 0, max: 60, type: "danger" },
+];
+
+const scoreStats = computed(() => {
+  const scores = dataList.value
+    .map((row) => row._total ?? row.totalScore)
+    .map((value) => {
+      if (value === null || value === undefined || value === "") return null;
+      const num = Number(value);
+      return Number.isFinite(num) ? num : null;
+    })
+    .filter((value) => value !== null);
+
+  const recorded = scores.length;
+  const avg = recorded
+    ? Math.round((scores.reduce((sum, score) => sum + score, 0) / recorded) * 100) / 100
+    : null;
+  const passCount = scores.filter((score) => score >= 60).length;
+  const passRate = recorded ? Math.round((passCount / recorded) * 10000) / 100 : null;
+
+  const bands = scoreBandConfig.map((item) => ({
+    ...item,
+    count: scores.filter((score) => {
+      if (item.key === "90-100") {
+        return score >= item.min && score <= item.max;
+      }
+      return score >= item.min && score < item.max;
+    }).length,
+  }));
+
+  return {
+    recorded,
+    avgText: avg === null ? "--" : avg.toFixed(2),
+    passRateText: passRate === null ? "--" : `${passRate.toFixed(2)}%`,
+    bands,
+  };
+});
 
 function getList() {
   if (!taskId.value) { loading.value = false; router.replace('/teacher/task'); return; }

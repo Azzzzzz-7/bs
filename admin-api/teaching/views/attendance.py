@@ -1,4 +1,5 @@
 import io
+import json
 import logging
 import random
 import uuid
@@ -7,6 +8,7 @@ from datetime import date, datetime
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.http.response import JsonResponse
+from django_redis import get_redis_connection
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
@@ -20,6 +22,14 @@ from web.system.views import permAuth
 logger = logging.getLogger("django")
 
 SIGN_CODE_EXPIRE_SECONDS = 600
+SIGN_STATE_KEY_PREFIX = "sign_code:"
+QR_KEY_PREFIX = "teaching:attendance:qr:"
+QR_EXPIRE_SECONDS = 300
+
+SIGN_MODE_CODE = "code"
+SIGN_MODE_QR = "qr"
+SIGN_MODE_GESTURE = "gesture"
+SIGN_MODE_SET = {SIGN_MODE_CODE, SIGN_MODE_QR, SIGN_MODE_GESTURE}
 
 ATTENDANCE_STATUS_VALUE_SET = {"1", "2", "3", "4", "5"}
 ATTENDANCE_STATUS_MAP = {
@@ -40,6 +50,138 @@ ATTENDANCE_STATUS_MAP = {
     "\u8bf7\u5047": "5",
     "leave": "5",
 }
+
+
+def build_sign_cache_key(task_id):
+    return f"{SIGN_STATE_KEY_PREFIX}{task_id}"
+
+
+def get_attendance_redis():
+    return get_redis_connection()
+
+
+def get_sign_ttl(task_id):
+    cache_key = build_sign_cache_key(task_id)
+    try:
+        ttl = get_attendance_redis().ttl(cache_key)
+    except Exception as exc:
+        logger.error("Redis ttl failed: %s", exc)
+        return SIGN_CODE_EXPIRE_SECONDS
+    return ttl if isinstance(ttl, int) and ttl > 0 else SIGN_CODE_EXPIRE_SECONDS
+
+
+def normalize_sign_mode(raw_mode, default=SIGN_MODE_CODE):
+    mode_text = str(raw_mode or "").strip().lower()
+    mode_map = {
+        SIGN_MODE_CODE: SIGN_MODE_CODE,
+        "signcode": SIGN_MODE_CODE,
+        SIGN_MODE_QR: SIGN_MODE_QR,
+        "qrcode": SIGN_MODE_QR,
+        SIGN_MODE_GESTURE: SIGN_MODE_GESTURE,
+        "pattern": SIGN_MODE_GESTURE,
+    }
+    return mode_map.get(mode_text, default)
+
+
+def normalize_gesture_value(raw_gesture):
+    raw_text = "".join(ch for ch in str(raw_gesture or "") if ch in "123456789")
+    unique_nodes = []
+    for ch in raw_text:
+        if ch not in unique_nodes:
+            unique_nodes.append(ch)
+    return "".join(unique_nodes)
+
+
+def load_sign_state(task_id):
+    if not task_id:
+        return None
+
+    cache_key = build_sign_cache_key(task_id)
+    try:
+        value = get_attendance_redis().get(cache_key)
+    except Exception as exc:
+        logger.error("Load sign state failed: %s", exc)
+        try:
+            get_attendance_redis().delete(cache_key)
+        except Exception:
+            pass
+        return None
+    if not value:
+        return None
+
+    if isinstance(value, dict):
+        week = value.get("week")
+        try:
+            week_int = int(week)
+        except Exception:
+            return None
+
+        mode = normalize_sign_mode(value.get("mode"), default=SIGN_MODE_CODE)
+        state = {"mode": mode, "week": week_int}
+        if mode == SIGN_MODE_CODE:
+            state["code"] = str(value.get("code") or "")
+        elif mode == SIGN_MODE_GESTURE:
+            state["gesture"] = normalize_gesture_value(value.get("gesture"))
+        return state
+
+    if isinstance(value, str):
+        value_text = value.strip()
+        if value_text.startswith("{"):
+            try:
+                value_obj = json.loads(value_text)
+            except Exception:
+                value_obj = None
+            if isinstance(value_obj, dict):
+                week = value_obj.get("week")
+                try:
+                    week_int = int(week)
+                except Exception:
+                    return None
+
+                mode = normalize_sign_mode(value_obj.get("mode"), default=SIGN_MODE_CODE)
+                state = {"mode": mode, "week": week_int}
+                if mode == SIGN_MODE_CODE:
+                    state["code"] = str(value_obj.get("code") or "")
+                elif mode == SIGN_MODE_GESTURE:
+                    state["gesture"] = normalize_gesture_value(value_obj.get("gesture"))
+                return state
+
+        parts = value_text.split("|")
+        if len(parts) == 2:
+            code, week = parts
+            try:
+                return {"mode": SIGN_MODE_CODE, "code": str(code), "week": int(week)}
+            except Exception:
+                return None
+
+    return None
+
+
+def save_sign_state(task_id, state, timeout=SIGN_CODE_EXPIRE_SECONDS):
+    cache_key = build_sign_cache_key(task_id)
+    payload = json.dumps(state, ensure_ascii=False)
+    get_attendance_redis().set(cache_key, payload, ex=timeout)
+
+
+def build_teacher_sign_state_payload(task_id, state):
+    payload = {
+        "mode": state.get("mode"),
+        "week": int(state.get("week") or 0),
+        "ttl": get_sign_ttl(task_id),
+    }
+    if state.get("mode") == SIGN_MODE_CODE:
+        payload["code"] = state.get("code", "")
+    elif state.get("mode") == SIGN_MODE_GESTURE:
+        payload["gesture"] = state.get("gesture", "")
+    return payload
+
+
+def build_student_sign_state_payload(task_id, state):
+    return {
+        "mode": state.get("mode"),
+        "week": int(state.get("week") or 0),
+        "ttl": get_sign_ttl(task_id),
+    }
 
 
 def normalize_status(raw_status, default="1"):
@@ -112,11 +254,20 @@ class TeacherSignTaskView(APIView):
         if not task:
             return JsonResponse(ResultJson(ret=(500, "\u4efb\u52a1\u4e0d\u5b58\u5728\u6216\u65e0\u6743\u64cd\u4f5c", None)).result)
 
-        code = str(random.randint(1000, 9999))
-        cache_key = f"sign_code:{task_id}"
-        cache.set(cache_key, f"{code}|{week_int}", timeout=SIGN_CODE_EXPIRE_SECONDS)
+        sign_mode = normalize_sign_mode(request.data.get("signMode"), default=SIGN_MODE_CODE)
+        state = {"mode": sign_mode, "week": week_int}
+        if sign_mode == SIGN_MODE_CODE:
+            state["code"] = str(random.randint(1000, 9999))
+        elif sign_mode == SIGN_MODE_GESTURE:
+            gesture = normalize_gesture_value(request.data.get("gesture"))
+            if len(gesture) < 4:
+                return JsonResponse(ResultJson(ret=(500, "请先绘制手势答案", None)).result)
+            state["gesture"] = gesture
 
-        return JsonResponse(ResultJson(ResultCode.SUCCESS, data={"code": code, "timeout": SIGN_CODE_EXPIRE_SECONDS}).result)
+        save_sign_state(task_id, state, timeout=SIGN_CODE_EXPIRE_SECONDS)
+        payload = build_teacher_sign_state_payload(task_id, state)
+        payload["timeout"] = SIGN_CODE_EXPIRE_SECONDS
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=payload).result)
 
     @permAuth("teaching:teacher:attendance:start")
     def get(self, request: Request, *args, **kwargs):
@@ -131,14 +282,11 @@ class TeacherSignTaskView(APIView):
         if not task:
             return JsonResponse(ResultJson(ret=(500, "\u4efb\u52a1\u4e0d\u5b58\u5728\u6216\u65e0\u6743\u64cd\u4f5c", None)).result)
 
-        cache_key = f"sign_code:{task_id}"
-        value = cache.get(cache_key)
-        if not value:
+        state = load_sign_state(task_id)
+        if not state:
             return JsonResponse(ResultJson(ResultCode.SUCCESS, data=None).result)
 
-        ttl = cache.ttl(cache_key) if hasattr(cache, "ttl") else -1
-        code, week = value.split("|")
-        return JsonResponse(ResultJson(ResultCode.SUCCESS, data={"code": code, "week": int(week), "ttl": ttl}).result)
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=build_teacher_sign_state_payload(task_id, state)).result)
 
 
 class TeacherAttendanceListView(APIView):
@@ -234,8 +382,7 @@ class StudentSignView(APIView):
         user_id = user_info.get("user", {}).get("userId", "")
 
         task_id = request.data.get("taskId")
-        code = request.data.get("code")
-        if not task_id or not code:
+        if not task_id:
             return JsonResponse(ResultJson(ret=(500, "\u53c2\u6570\u4e0d\u5b8c\u6574", None)).result)
 
         student = SystemUser.objects.filter(userId=user_id).first()
@@ -245,28 +392,65 @@ class StudentSignView(APIView):
         if not StudentCourse.objects.filter(task_id=task_id, student=student).exists():
             return JsonResponse(ResultJson(ret=(500, "\u60a8\u672a\u9009\u4fee\u8be5\u8bfe\u7a0b", None)).result)
 
-        cache_key = f"sign_code:{task_id}"
-        value = cache.get(cache_key)
-        if not value:
+        sign_state = load_sign_state(task_id)
+        if not sign_state:
             return JsonResponse(ResultJson(ret=(500, "\u7b7e\u5230\u5df2\u8fc7\u671f\u6216\u672a\u5f00\u542f", None)).result)
 
-        real_code, week = value.split("|")
-        if str(code) != real_code:
-            return JsonResponse(ResultJson(ret=(500, "\u7b7e\u5230\u7801\u9519\u8bef", None)).result)
+        sign_mode = sign_state.get("mode")
+        if sign_mode == SIGN_MODE_CODE:
+            code = str(request.data.get("code") or "").strip()
+            if not code:
+                return JsonResponse(ResultJson(ret=(500, "\u8bf7\u8f93\u5165\u7b7e\u5230\u7801", None)).result)
+            if code != str(sign_state.get("code") or ""):
+                return JsonResponse(ResultJson(ret=(500, "\u7b7e\u5230\u7801\u9519\u8bef", None)).result)
+        elif sign_mode == SIGN_MODE_GESTURE:
+            gesture = normalize_gesture_value(request.data.get("gesture"))
+            if len(gesture) < 4:
+                return JsonResponse(ResultJson(ret=(500, "\u8bf7\u7ed8\u5236\u624b\u52bf\u8f68\u8ff9", None)).result)
+            if gesture != str(sign_state.get("gesture") or ""):
+                return JsonResponse(ResultJson(ret=(500, "\u624b\u52bf\u9a8c\u8bc1\u5931\u8d25", None)).result)
+        else:
+            return JsonResponse(ResultJson(ret=(500, "\u5f53\u524d\u4e3a\u4e8c\u7ef4\u7801\u7b7e\u5230\uff0c\u8bf7\u626b\u7801\u5b8c\u6210", None)).result)
 
         task = TeachingTask.objects.filter(id=task_id).first()
-        if Attendance.objects.filter(task=task, student=student, week=int(week)).exists():
+        today = date.today()
+        if Attendance.objects.filter(task=task, student=student, date=today).exists():
             return JsonResponse(ResultJson(ret=(500, "\u8bf7\u52ff\u91cd\u590d\u7b7e\u5230", None)).result)
 
         Attendance.objects.create(
             task=task,
             student=student,
             status="1",
-            date=date.today(),
-            week=int(week),
+            date=today,
+            week=int(sign_state.get("week") or 1),
             sign_time=datetime.now(),
         )
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
+
+
+class StudentSignStateView(APIView):
+
+    @permAuth("teaching:student:attendance:sign")
+    def get(self, request: Request, *args, **kwargs):
+        user_info = request.headers.user_info
+        user_id = user_info.get("user", {}).get("userId", "")
+
+        task_id = request.GET.get("taskId")
+        if not task_id:
+            return JsonResponse(ResultJson(ret=(500, "\u7f3a\u5c11taskId", None)).result)
+
+        student = SystemUser.objects.filter(userId=user_id).first()
+        if not student:
+            return JsonResponse(ResultJson(ret=(500, "\u5b66\u751f\u4fe1\u606f\u4e0d\u5b58\u5728", None)).result)
+
+        if not StudentCourse.objects.filter(task_id=task_id, student=student).exists():
+            return JsonResponse(ResultJson(ret=(500, "\u60a8\u672a\u9009\u4fee\u8be5\u8bfe\u7a0b", None)).result)
+
+        sign_state = load_sign_state(task_id)
+        if not sign_state:
+            return JsonResponse(ResultJson(ResultCode.SUCCESS, data=None).result)
+
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=build_student_sign_state_payload(task_id, sign_state)).result)
 
 
 class AttendanceImportView(APIView):
@@ -376,8 +560,7 @@ class AttendanceImportView(APIView):
 
 class AttendanceTemplateView(APIView):
 
-    @permAuth("teaching:teacher:attendance:edit")
-    def get(self, request: Request, *args, **kwargs):
+    def _build_response(self):
         try:
             from openpyxl import Workbook
         except Exception:
@@ -404,6 +587,14 @@ class AttendanceTemplateView(APIView):
         )
         response["Content-Disposition"] = "attachment; filename=attendance_template.xlsx"
         return response
+
+    @permAuth("teaching:teacher:attendance:edit")
+    def get(self, request: Request, *args, **kwargs):
+        return self._build_response()
+
+    @permAuth("teaching:teacher:attendance:edit")
+    def post(self, request: Request, *args, **kwargs):
+        return self._build_response()
 
 
 class AttendanceStatsView(APIView):
@@ -446,12 +637,11 @@ class AttendanceStatsView(APIView):
 
 class AttendanceExportView(APIView):
 
-    @permAuth("teaching:teacher:attendance:list")
-    def get(self, request: Request, *args, **kwargs):
+    def _build_response(self, request: Request):
         user_info = request.headers.user_info
         user_id = user_info.get("user", {}).get("userId", "")
 
-        task_id = request.GET.get("taskId")
+        task_id = request.data.get("taskId") or request.GET.get("taskId")
         if not task_id:
             return JsonResponse(ResultJson(ret=(500, "\u7f3a\u5c11taskId", None)).result)
 
@@ -511,6 +701,14 @@ class AttendanceExportView(APIView):
         response["Content-Disposition"] = "attachment; filename=attendance_report.xlsx"
         return response
 
+    @permAuth("teaching:teacher:attendance:list")
+    def get(self, request: Request, *args, **kwargs):
+        return self._build_response(request)
+
+    @permAuth("teaching:teacher:attendance:list")
+    def post(self, request: Request, *args, **kwargs):
+        return self._build_response(request)
+
 
 class StudentAttendanceLogView(APIView):
 
@@ -529,14 +727,9 @@ class StudentAttendanceLogView(APIView):
         data = paginator.paginate_queryset_count(qs, request, view=self, serializer=AttendanceSerializer)
         return JsonResponse(ResultJson(ResultCode.SUCCESS, data=data).result)
 
-
-QR_KEY_PREFIX = "teaching:attendance:qr:"
-QR_EXPIRE_SECONDS = 300
-
-
 class AttendanceQRGenerateView(APIView):
 
-    @permAuth("teaching:teacher:attendance:qr")
+    @permAuth("teaching:teacher:attendance:start")
     def post(self, request: Request, *args, **kwargs) -> JsonResponse:
         user_info = request.headers.user_info
         user_data = user_info.get("user", {})
@@ -553,20 +746,29 @@ class AttendanceQRGenerateView(APIView):
         if not task:
             return JsonResponse(ResultJson(ret=(500, "\u4efb\u52a1\u4e0d\u5b58\u5728\u6216\u65e0\u6743\u64cd\u4f5c", None)).result)
 
+        sign_state = load_sign_state(task_id)
+        if not sign_state:
+            return JsonResponse(ResultJson(ret=(500, "\u8bf7\u5148\u53d1\u8d77\u7b7e\u5230", None)).result)
+
+        if sign_state.get("mode") != SIGN_MODE_QR:
+            return JsonResponse(ResultJson(ret=(500, "\u5f53\u524d\u7b7e\u5230\u65b9\u5f0f\u4e0d\u662f\u4e8c\u7ef4\u7801", None)).result)
+
+        timeout = get_sign_ttl(task_id)
+
         token = uuid.uuid4().hex
         key = f"{QR_KEY_PREFIX}{token}"
         try:
-            cache.set(key, str(task_id), timeout=QR_EXPIRE_SECONDS)
+            get_attendance_redis().set(key, f"{task_id}|{int(sign_state.get('week') or 1)}", ex=timeout)
         except Exception as exc:
             logger.error("Redis set failed: %s", exc)
             return JsonResponse(ResultJson(ret=(500, "Redis\u670d\u52a1\u5f02\u5e38", None)).result)
 
-        return JsonResponse(ResultJson(ResultCode.SUCCESS, data={"token": token, "expire_seconds": QR_EXPIRE_SECONDS}).result)
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data={"token": token, "expire_seconds": timeout}).result)
 
 
 class AttendanceQRScanView(APIView):
 
-    @permAuth("teaching:student:attendance:qrsign")
+    @permAuth("teaching:student:attendance:sign")
     def post(self, request: Request, *args, **kwargs) -> JsonResponse:
         user_info = request.headers.user_info
         user_data = user_info.get("user", {})
@@ -580,13 +782,23 @@ class AttendanceQRScanView(APIView):
 
         key = f"{QR_KEY_PREFIX}{token}"
         try:
-            task_id = cache.get(key)
+            qr_value = get_attendance_redis().get(key)
         except Exception as exc:
             logger.error("Redis get failed: %s", exc)
             return JsonResponse(ResultJson(ret=(500, "Redis\u670d\u52a1\u5f02\u5e38", None)).result)
 
-        if not task_id:
+        if not qr_value:
             return JsonResponse(ResultJson(ret=(500, "\u4e8c\u7ef4\u7801\u5df2\u8fc7\u671f", None)).result)
+
+        try:
+            task_id, week = str(qr_value).split("|")
+            week_int = int(week)
+        except ValueError:
+            return JsonResponse(ResultJson(ret=(500, "\u4e8c\u7ef4\u7801\u6570\u636e\u5f02\u5e38", None)).result)
+
+        sign_state = load_sign_state(task_id)
+        if not sign_state or sign_state.get("mode") != SIGN_MODE_QR or int(sign_state.get("week") or 0) != week_int:
+            return JsonResponse(ResultJson(ret=(500, "\u4e8c\u7ef4\u7801\u5df2\u5931\u6548\uff0c\u8bf7\u91cd\u65b0\u626b\u7801", None)).result)
 
         user_id = user_data.get("userId", "")
         student = SystemUser.objects.filter(userId=user_id).first()
@@ -597,14 +809,17 @@ class AttendanceQRScanView(APIView):
             return JsonResponse(ResultJson(ret=(500, "\u60a8\u672a\u9009\u4fee\u8be5\u8bfe\u7a0b", None)).result)
 
         today = date.today()
-        attendance, created = Attendance.objects.update_or_create(
+        if Attendance.objects.filter(task_id=task_id, student=student, date=today).exists():
+            return JsonResponse(ResultJson(ret=(500, "\u8bf7\u52ff\u91cd\u590d\u7b7e\u5230", None)).result)
+
+        Attendance.objects.create(
             task_id=task_id,
             student=student,
             date=today,
-            defaults={"status": "1", "sign_time": datetime.now()},
+            week=week_int,
+            status="1",
+            sign_time=datetime.now(),
         )
-        if not created and attendance.status == "1":
-            return JsonResponse(ResultJson(ret=(500, "\u8bf7\u52ff\u91cd\u590d\u7b7e\u5230", None)).result)
 
         latitude = request.data.get("latitude")
         longitude = request.data.get("longitude")

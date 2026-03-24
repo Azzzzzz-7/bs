@@ -118,6 +118,7 @@ class Command(BaseCommand):
             self._enroll_single(task, student_account)
             self._create_attendance(task, students)
             self._create_scores(task, students)
+            self._create_demo_score(task, student_account)
             self._create_evaluations(task, students)
         self.stdout.write(self.style.SUCCESS("Mock data created."))
         self.stdout.write(self.style.SUCCESS("=" * 40))
@@ -235,6 +236,7 @@ class Command(BaseCommand):
 
     def _enroll_single(self, task: TeachingTask, student: SystemUser):
         StudentCourse.objects.get_or_create(task=task, student=student)
+        Score.objects.get_or_create(task=task, student=student)
 
     def _create_course(self, dept: SystemDept) -> Course:
         course = Course.objects.create(
@@ -329,6 +331,22 @@ class Command(BaseCommand):
                 totalScore=Decimal(str(total)),
             ))
         Score.objects.bulk_create(objs, batch_size=100)
+
+    def _create_demo_score(self, task: TeachingTask, student: SystemUser):
+        daily = Decimal("88.00")
+        midterm = Decimal("90.00")
+        exam = Decimal("92.00")
+        total = (daily * Decimal("0.2") + midterm * Decimal("0.3") + exam * Decimal("0.5")).quantize(Decimal("0.01"))
+        Score.objects.update_or_create(
+            task=task,
+            student=student,
+            defaults={
+                "dailyScore": daily,
+                "midtermScore": midterm,
+                "examScore": exam,
+                "totalScore": total,
+            },
+        )
 
     def _create_evaluations(self, task: TeachingTask, students: list[SystemUser]):
         objs = []

@@ -422,7 +422,7 @@ class TeacherImportView(APIView):
 class TeacherExportView(APIView):
 
     @permAuth("teaching:admin:teacher:export")
-    def get(self, request: Request, *args, **kwargs):
+    def _build_response(self):
         import pandas as pd
 
         qs = SystemUser.objects.filter(userType="01", delFlag="0").select_related()
@@ -445,3 +445,11 @@ class TeacherExportView(APIView):
         response = HttpResponse(buf.getvalue(), content_type='application/vnd.ms-excel')
         response['Content-Disposition'] = 'attachment; filename=teacher_list.xlsx'
         return response
+
+    @permAuth("teaching:admin:teacher:export")
+    def get(self, request: Request, *args, **kwargs):
+        return self._build_response()
+
+    @permAuth("teaching:admin:teacher:export")
+    def post(self, request: Request, *args, **kwargs):
+        return self._build_response()

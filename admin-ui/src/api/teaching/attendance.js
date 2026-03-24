@@ -24,6 +24,18 @@ export function getMyAttendance(query) {
   return request({ url: '/teaching/student/attendance/log', method: 'get', params: query })
 }
 
+export function getStudentSignState(query) {
+  return request({ url: '/teaching/student/attendance/state', method: 'get', params: query })
+}
+
+export function generateAttendanceQr(data) {
+  return request({ url: '/teaching/teacher/attendance/qr/generate', method: 'post', data })
+}
+
+export function scanAttendanceQr(data) {
+  return request({ url: '/teaching/student/attendance/qr/scan', method: 'post', data })
+}
+
 export function importAttendance(data) {
   return request({ url: '/teaching/teacher/attendance/import', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' } })
 }

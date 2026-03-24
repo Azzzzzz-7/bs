@@ -9,8 +9,8 @@
       <el-form-item label="类型">
         <el-select v-model="queryParams.type" placeholder="全部" clearable style="width:120px" @change="handleQuery">
           <el-option label="课件" value="1" />
-          <el-option label="习题" value="2" />
-          <el-option label="参考资料" value="3" />
+          <el-option label="作业模板" value="2" />
+          <el-option label="拓展阅读" value="3" />
         </el-select>
       </el-form-item>
     </el-form>
@@ -50,6 +50,9 @@
 
 <script setup name="TeachingStudentMaterial">
 import { listMyCourse, listStudentMaterial, downloadMaterial, getRecommendMaterial } from "@/api/teaching/student";
+import errorCode from "@/utils/errorCode";
+import { blobValidate } from "@/utils/ruoyi";
+import { saveAs } from "file-saver";
 
 const { proxy } = getCurrentInstance();
 
@@ -61,7 +64,7 @@ const queryParams = reactive({ pageNum: 1, pageSize: 10, taskId: undefined, type
 const recList = ref([]);
 
 function typeLabel(val) {
-  return { '1': '课件', '2': '习题', '3': '参考资料' }[val] || val;
+  return { '1': '课件', '2': '作业模板', '3': '拓展阅读' }[val] || val;
 }
 
 function typeTag(val) {
@@ -88,9 +91,49 @@ function handleQuery() {
   getList();
 }
 
-function handleDownload(row) {
-  downloadMaterial(row.id);
-  window.open(row.file_url, '_blank');
+function buildDownloadName(row) {
+  const fileUrl = row.file_url || "";
+  const cleanUrl = fileUrl.split("?")[0];
+  const lastDotIndex = cleanUrl.lastIndexOf(".");
+  const ext = lastDotIndex >= 0 ? cleanUrl.slice(lastDotIndex) : "";
+  const title = (row.title || "material").trim() || "material";
+  if (ext && !title.toLowerCase().endsWith(ext.toLowerCase())) {
+    return `${title}${ext}`;
+  }
+  return title;
+}
+
+async function showDownloadError(data) {
+  const resText = await data.text();
+  const rspObj = JSON.parse(resText);
+  const errMsg = errorCode[rspObj.code] || rspObj.msg || errorCode["default"];
+  proxy.$modal.msgError(errMsg);
+}
+
+function increaseDownloadCount(materialId) {
+  const updateCount = (items) => {
+    const current = items.find(item => item.id === materialId);
+    if (current) {
+      current.download_count = Number(current.download_count || 0) + 1;
+    }
+  };
+  updateCount(dataList.value);
+  updateCount(recList.value);
+}
+
+async function handleDownload(row) {
+  try {
+    const data = await downloadMaterial(row.id);
+    if (!blobValidate(data)) {
+      await showDownloadError(data);
+      return;
+    }
+
+    saveAs(data, buildDownloadName(row));
+    increaseDownloadCount(row.id);
+  } catch (error) {
+    console.error(error);
+  }
 }
 
 function getRecList() {

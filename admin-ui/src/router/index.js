@@ -49,6 +49,11 @@ export const constantRoutes = [
     hidden: true
   },
   {
+    path: '/a',
+    component: () => import('@/views/teaching/student/attendance/index.vue'),
+    hidden: true
+  },
+  {
     path: '/register',
     component: () => import('@/views/register'),
     hidden: true
@@ -109,7 +114,7 @@ export const constantRoutes = [
       },
       {
         path: 'material',
-        component: () => import('@/views/teaching/teacher/material/index'),
+        component: () => import('@/views/teaching/teacher/material/folderIndex'),
         name: 'TeacherMaterial',
         meta: { title: '资料管理', activeMenu: '/teaching/teacher/task' }
       }
