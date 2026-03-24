@@ -22,6 +22,8 @@ __pycache__/
 .idea/
 .vscode/
 .cursorrules
+.claude/
+.venv/
 
 # Local databases and temp workspace files
 shujuku.db
