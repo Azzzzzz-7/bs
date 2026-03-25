@@ -25,6 +25,7 @@
         <template #default="scope">
           <el-tag v-if="scope.row.my_status === '0'" type="danger">未提交</el-tag>
           <el-tag v-else-if="scope.row.my_status === '2'" type="warning">已提交</el-tag>
+          <el-tag v-else-if="scope.row.my_status === '3'" type="info">待发布</el-tag>
           <el-tag v-else type="success">已批改</el-tag>
         </template>
       </el-table-column>
@@ -46,8 +47,12 @@
       </el-table-column>
       <el-table-column label="操作" width="140" align="center">
         <template #default="scope">
-          <el-button v-if="scope.row.my_status === '0'" link type="primary" icon="Upload" @click="handleSubmit(scope.row)">提交</el-button>
+          <el-button v-if="scope.row.result_published" link type="primary" icon="View" @click="handleView(scope.row)">
+            {{ scope.row.my_status === '1' ? '查看批改' : '查看示例' }}
+          </el-button>
+          <el-button v-else-if="scope.row.my_status === '0'" link type="primary" icon="Upload" @click="handleSubmit(scope.row)">提交</el-button>
           <el-button v-else-if="scope.row.my_status === '2'" link type="primary" icon="Edit" @click="handleSubmit(scope.row)">修改</el-button>
+          <el-button v-else-if="scope.row.my_status === '3'" link type="info" disabled>待发布</el-button>
           <el-button v-else link type="primary" icon="View" @click="handleView(scope.row)">查看批改</el-button>
         </template>
       </el-table-column>
@@ -114,11 +119,14 @@
           <el-descriptions-item label="课程">{{ currentHw.course_name }}</el-descriptions-item>
           <el-descriptions-item label="提交时间">{{ currentHw.my_submission_time || '—' }}</el-descriptions-item>
           <el-descriptions-item label="批改时间">{{ currentHw.my_review_time || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="发布时间">{{ currentHw.result_publish_time || '—' }}</el-descriptions-item>
           <el-descriptions-item label="分数">
             <span class="score-text">{{ currentHw.my_score || '—' }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="状态">
-            <el-tag type="success">已批改</el-tag>
+            <el-tag :type="currentHw.my_status === '1' ? 'success' : 'info'">
+              {{ currentHw.my_status === '1' ? '已批改' : '已发布' }}
+            </el-tag>
           </el-descriptions-item>
         </el-descriptions>
 
@@ -137,7 +145,10 @@
 
         <div class="detail-section">
           <div class="detail-section__title">老师评语</div>
-          <div class="requirement-box" v-html="currentHw.my_review_comment || '<p>老师暂未填写详细评语。</p>'"></div>
+          <div
+            class="requirement-box"
+            v-html="currentHw.my_review_comment || (currentHw.my_status === '1' ? '<p>老师暂未填写详细评语。</p>' : '<p>当前暂无个人批改结果，可先参考下方优秀作业示例。</p>')"
+          ></div>
         </div>
 
         <div class="detail-section">
@@ -149,6 +160,23 @@
             </div>
           </div>
           <el-empty v-else description="老师暂未添加分点批注" :image-size="72" />
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section__title">优秀作业示例</div>
+          <div v-if="normalizedExcellentExamples.length" class="example-list">
+            <div v-for="item in normalizedExcellentExamples" :key="item.id" class="example-item">
+              <div class="example-item__header">
+                <span class="example-item__title">{{ item.title }}</span>
+                <el-tag v-if="item.score" type="success" effect="light">{{ item.score }} 分</el-tag>
+              </div>
+              <div class="plain-box">{{ item.content || '该优秀示例未填写文字内容。' }}</div>
+              <div v-if="item.file_url" class="example-item__footer">
+                <el-link :href="item.file_url" target="_blank" type="primary">打开示例附件</el-link>
+              </div>
+            </div>
+          </div>
+          <el-empty v-else description="老师暂未发布优秀作业示例" :image-size="72" />
         </div>
       </div>
     </el-dialog>
@@ -209,6 +237,20 @@ const normalizedReviewAnnotations = computed(() => {
   return list.map((item) => ({
     title: item?.title || item?.label || "",
     content: item?.content || item?.comment || ""
+  }));
+});
+
+const normalizedExcellentExamples = computed(() => {
+  const list = currentHw.value?.excellent_examples;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.map((item, index) => ({
+    id: item?.id || `example-${index}`,
+    title: item?.title || `优秀示例 ${index + 1}`,
+    content: item?.content || "",
+    file_url: item?.file_url || "",
+    score: item?.score || ""
   }));
 });
 
@@ -421,5 +463,33 @@ getList();
   color: #475569;
   line-height: 1.8;
   white-space: pre-wrap;
+}
+
+.example-list {
+  display: grid;
+  gap: 12px;
+}
+
+.example-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffef5 0%, #fff8df 100%);
+  border: 1px solid #f1e1a6;
+}
+
+.example-item__header,
+.example-item__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.example-item__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2a37;
 }
 </style>

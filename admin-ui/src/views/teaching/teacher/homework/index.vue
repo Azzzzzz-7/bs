@@ -30,7 +30,7 @@
             <div class="card-header card-header--space">
               <div>
                 <div class="section-title">{{ currentTask ? `${currentTask.course_name} 作业列表` : '请选择课程' }}</div>
-                <div class="section-subtitle">老师可在这里发布、修改作业，并进入在线批改。</div>
+                <div class="section-subtitle">老师可在这里发布作业、在线批改，并在截止后发布批改结果与优秀示例。</div>
               </div>
               <el-button
                 type="primary"
@@ -46,22 +46,46 @@
             </div>
           </template>
 
-          <el-table v-loading="hwLoading" :data="hwList" row-key="id">
-            <el-table-column type="index" label="序号" width="60" align="center" />
-            <el-table-column label="作业标题" prop="title" min-width="220" :show-overflow-tooltip="true" />
-            <el-table-column label="截止时间" prop="deadline" width="180" align="center" />
-            <el-table-column label="提交进度" width="120" align="center">
+            <el-table v-loading="hwLoading" :data="hwList" row-key="id">
+              <el-table-column type="index" label="序号" width="60" align="center" />
+              <el-table-column label="作业标题" prop="title" min-width="220" :show-overflow-tooltip="true" />
+              <el-table-column label="截止时间" prop="deadline" width="180" align="center" />
+              <el-table-column label="提交进度" width="120" align="center">
               <template #default="scope">
                 <el-tag :type="scope.row.submit_count === scope.row.total_count ? 'success' : 'warning'" effect="light">
                   {{ scope.row.submit_count }} / {{ scope.row.total_count }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="260" align="center">
+            <el-table-column label="批改进度" width="120" align="center">
+              <template #default="scope">
+                <el-tag :type="scope.row.graded_count === scope.row.submit_count && scope.row.submit_count ? 'success' : 'info'" effect="light">
+                  {{ scope.row.graded_count }} / {{ scope.row.submit_count }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="结果状态" width="150" align="center">
+              <template #default="scope">
+                <el-tag :type="getPublishStatusType(scope.row)" effect="light">
+                  {{ getPublishStatusLabel(scope.row) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="360" align="center">
               <template #default="scope">
                 <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['teaching:teacher:homework:edit']">修改</el-button>
                 <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['teaching:teacher:homework:remove']">删除</el-button>
                 <el-button link type="primary" icon="Finished" @click="handleGrade(scope.row)">在线批改</el-button>
+                <el-button
+                  link
+                  type="success"
+                  icon="Promotion"
+                  :disabled="!isHomeworkEnded(scope.row)"
+                  @click="handlePublishResult(scope.row)"
+                  v-hasPermi="['teaching:teacher:homework:edit']"
+                >
+                  {{ scope.row.result_published ? '重新发布' : '发布结果' }}
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -121,7 +145,15 @@
                 {{ currentHomework ? `已收到 ${subList.length} 份提交，点选学生后可直接查看作业并批改。` : '请先选择一份作业。' }}
               </div>
             </div>
-            <el-button v-if="currentHomework" type="primary" link icon="Refresh" @click="refreshSubmissionList">刷新</el-button>
+            <div class="review-sidebar__actions" v-if="currentHomework">
+              <el-tag :type="getPublishStatusType(currentHomework)" effect="light">
+                {{ getPublishStatusLabel(currentHomework) }}
+              </el-tag>
+              <el-button type="success" link icon="Promotion" :disabled="!isHomeworkEnded(currentHomework)" @click="handlePublishResult(currentHomework)">
+                {{ currentHomework.result_published ? '重新发布' : '发布结果' }}
+              </el-button>
+              <el-button type="primary" link icon="Refresh" @click="refreshSubmissionList">刷新</el-button>
+            </div>
           </div>
 
           <el-empty v-if="!subLoading && !subList.length" description="暂时还没有学生提交作业" />
@@ -136,9 +168,12 @@
             >
               <div class="submission-card__top">
                 <span class="submission-card__name">{{ item.student_name }}</span>
-                <el-tag :type="item.status === '1' ? 'success' : 'warning'" effect="light">
-                  {{ item.status === '1' ? '已批改' : '待批改' }}
-                </el-tag>
+                <div class="submission-card__tags">
+                  <el-tag v-if="item.is_excellent" type="warning" effect="light">优秀示例</el-tag>
+                  <el-tag :type="item.status === '1' ? 'success' : 'warning'" effect="light">
+                    {{ item.status === '1' ? '已批改' : '待批改' }}
+                  </el-tag>
+                </div>
               </div>
               <div class="submission-card__meta">学号：{{ item.username || item.student_id || '—' }}</div>
               <div class="submission-card__meta">提交时间：{{ item.create_time || '—' }}</div>
@@ -254,6 +289,10 @@
                         style="width: 100%"
                       />
                     </el-form-item>
+                    <el-form-item label="优秀示例">
+                      <el-switch v-model="reviewForm.isExcellent" inline-prompt active-text="是" inactive-text="否" />
+                      <span class="switch-tip">发布结果后，该提交会作为优秀作业示例展示给学生。</span>
+                    </el-form-item>
                     <el-form-item label="评语">
                       <editor v-model="reviewForm.reviewComment" :min-height="220" />
                     </el-form-item>
@@ -308,6 +347,7 @@ import {
   gradeHomework,
   listHomework,
   listMyTask,
+  publishHomeworkResult,
   updateHomework
 } from "@/api/teaching/teacher";
 
@@ -339,7 +379,8 @@ const selectedSubmissionId = ref(undefined);
 const reviewForm = reactive({
   score: null,
   reviewComment: "",
-  reviewAnnotations: []
+  reviewAnnotations: [],
+  isExcellent: false
 });
 
 const currentSubmission = computed(() => {
@@ -376,6 +417,7 @@ function resetReviewForm() {
   reviewForm.score = null;
   reviewForm.reviewComment = "";
   reviewForm.reviewAnnotations = [];
+  reviewForm.isExcellent = false;
 }
 
 function fillReviewForm(submission) {
@@ -386,6 +428,7 @@ function fillReviewForm(submission) {
   reviewForm.score = submission.score != null ? Number(submission.score) : null;
   reviewForm.reviewComment = submission.review_comment || "";
   reviewForm.reviewAnnotations = normalizeAnnotations(submission.review_annotations);
+  reviewForm.isExcellent = Boolean(submission.is_excellent);
 }
 
 function resetReviewToCurrent() {
@@ -432,6 +475,9 @@ function getHwList() {
     .then((res) => {
       hwList.value = res.data.data || [];
       hwTotal.value = res.data.total || 0;
+      if (currentHomework.value?.id) {
+        currentHomework.value = hwList.value.find((item) => item.id === currentHomework.value.id) || currentHomework.value;
+      }
     })
     .finally(() => {
       hwLoading.value = false;
@@ -534,7 +580,8 @@ function saveReview() {
     submissionId: currentSubmission.value.id,
     score: reviewForm.score,
     reviewComment: reviewForm.reviewComment || "",
-    reviewAnnotations: reviewForm.reviewAnnotations.filter((item) => item.title || item.content)
+    reviewAnnotations: reviewForm.reviewAnnotations.filter((item) => item.title || item.content),
+    isExcellent: reviewForm.isExcellent
   };
 
   saveLoading.value = true;
@@ -546,13 +593,68 @@ function saveReview() {
         submission.status = "1";
         submission.review_comment = payload.reviewComment;
         submission.review_annotations = payload.reviewAnnotations;
+        submission.is_excellent = payload.isExcellent;
         submission.review_time = formatDateTime(new Date());
       }
+      getHwList();
       proxy.$modal.msgSuccess("批改已保存");
     })
     .finally(() => {
       saveLoading.value = false;
     });
+}
+
+function parseDateTime(value) {
+  if (!value) {
+    return null;
+  }
+  const normalized = String(value).replace(/-/g, "/");
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function isHomeworkEnded(row) {
+  const deadline = parseDateTime(row?.deadline);
+  if (!deadline) {
+    return false;
+  }
+  return deadline.getTime() <= Date.now();
+}
+
+function getPublishStatusType(row) {
+  if (row?.result_published) {
+    return "success";
+  }
+  return isHomeworkEnded(row) ? "warning" : "info";
+}
+
+function getPublishStatusLabel(row) {
+  if (row?.result_published) {
+    return "已发布";
+  }
+  return isHomeworkEnded(row) ? "待发布" : "未截止";
+}
+
+function handlePublishResult(row) {
+  if (!row?.id) {
+    return;
+  }
+  if (!isHomeworkEnded(row)) {
+    proxy.$modal.msgWarning("作业截止后才能发布批改结果");
+    return;
+  }
+
+  proxy.$modal
+    .confirm(`确认发布作业“${row.title}”的批改结果和优秀示例吗？`)
+    .then(() => publishHomeworkResult({ homeworkId: row.id }))
+    .then(() => {
+      proxy.$modal.msgSuccess("批改结果已发布");
+      getHwList();
+      if (currentHomework.value?.id === row.id) {
+        refreshSubmissionList();
+      }
+    })
+    .catch(() => {});
 }
 
 function getFileName(url) {
@@ -652,6 +754,14 @@ getTaskList();
   margin-bottom: 16px;
 }
 
+.review-sidebar__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .submission-card {
   margin-bottom: 12px;
   padding: 14px;
@@ -675,6 +785,14 @@ getTaskList();
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.submission-card__tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .submission-card__name {
@@ -795,6 +913,13 @@ getTaskList();
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.switch-tip {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #7a8699;
+  line-height: 1.6;
 }
 
 .annotation-list {

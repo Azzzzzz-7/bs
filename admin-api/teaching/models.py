@@ -135,6 +135,8 @@ class Homework(CoreModel):
     content = models.TextField(default="", blank=True, verbose_name="作业内容", help_text="作业内容")
     deadline = models.DateTimeField(verbose_name="截止时间", help_text="截止时间")
     file_url = models.CharField(max_length=500, default="", blank=True, verbose_name="附件地址", help_text="附件地址")
+    result_published = models.BooleanField(default=False, verbose_name="结果已发布", help_text="是否已发布批改结果")
+    result_publish_time = models.DateTimeField(null=True, blank=True, verbose_name="结果发布时间", help_text="批改结果发布时间")
     is_excellent = models.BooleanField(default=False, verbose_name="优秀示例", help_text="是否发布优秀作业示例")
 
     class Meta:

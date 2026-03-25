@@ -69,6 +69,8 @@ TEACHER_MENUS = [
          "perms": "teaching:teacher:plan:list", "btn_perms": ["teaching:teacher:plan:add"]},
         {"name": "课程评价", "type": "C", "path": "evaluation", "component": "teaching/teacher/task/index", "icon": "message", "order": 8,
          "perms": "teaching:teacher:evaluation:list"},
+        {"name": "閫氱煡鍏憡", "type": "C", "path": "notice", "component": "teaching/teacher/notice/index", "icon": "message", "order": 9,
+         "perms": "teaching:teacher:notice:list"},
     ]},
 ]
 

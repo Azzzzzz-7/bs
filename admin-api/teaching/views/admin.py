@@ -5,6 +5,7 @@ from datetime import datetime
 from django.db.models import Q
 from django.http import HttpResponse
 from django.http.response import JsonResponse
+from django.utils import timezone
 from openpyxl import load_workbook
 from rest_framework.request import Request
 from rest_framework.views import APIView
@@ -232,11 +233,16 @@ class NoticeManageView(APIView):
         data: dict = request.data
         user_info = request.headers.user_info
         data["createBy"] = user_info.get('user', {}).get('username', '')
+        creator_id = user_info.get('user', {}).get('userId', '')
 
         target_dept = data.pop("target_dept", None)
         if target_dept:
             dept = SystemDept.objects.filter(id=target_dept).first()
             data["target_dept"] = dept
+
+        creator = SystemUser.objects.filter(userId=creator_id).first()
+        if creator:
+            data["creator"] = creator
 
         TeachingNotice.objects.create(**data)
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
@@ -273,7 +279,7 @@ class NoticePublishView(APIView):
     @permAuth("teaching:admin:notice:edit")
     def put(self, request: Request, pk: str, *args, **kwargs):
         updated = TeachingNotice.objects.filter(id=pk, status="0").update(
-            status="1", publish_time=datetime.now()
+            status="1", publish_time=timezone.now()
         )
         if not updated:
             return JsonResponse(ResultJson(ret=(500, '发布失败，通知不存在或已发布', None)).result)

@@ -129,6 +129,7 @@ const taskCountLabel = '\u6559\u5b66\u4efb\u52a1'
 const studentCountLabel = '\u8986\u76d6\u5b66\u751f'
 const homeworkPendingLabel = '\u5f85\u6279\u6539\u4f5c\u4e1a'
 const riskStudentLabel = '\u98ce\u9669\u5b66\u751f'
+const noticeUnreadLabel = '\u672a\u8bfb\u901a\u77e5'
 const stableLabel = '\u6559\u5b66\u7a33\u5b9a'
 const activeLabel = '\u6559\u5b66\u8fdb\u884c\u4e2d'
 const attentionLabel = '\u9700\u91cd\u70b9\u5173\u6ce8'
@@ -156,16 +157,18 @@ function formatPercent(value) {
 const workloadScore = computed(() => {
   const pending = Number(stats.value.homework_pending || 0)
   const risk = Number(stats.value.risk_student_count || 0)
-  return Math.min(pending * 6 + risk * 12, 100)
+  const noticeUnread = Number(stats.value.notice_unread || 0)
+  return Math.min(pending * 6 + risk * 12 + noticeUnread * 8, 100)
 })
 
 const stateMeta = computed(() => {
   const pending = Number(stats.value.homework_pending || 0)
   const risk = Number(stats.value.risk_student_count || 0)
+  const noticeUnread = Number(stats.value.notice_unread || 0)
   if (risk > 0) {
     return { label: attentionLabel, color: '#F56C6C' }
   }
-  if (pending > 0 || Number(stats.value.task_count || 0) > 0) {
+  if (pending > 0 || noticeUnread > 0 || Number(stats.value.task_count || 0) > 0) {
     return { label: activeLabel, color: '#E6A23C' }
   }
   return { label: stableLabel, color: '#67C23A' }
@@ -186,8 +189,12 @@ const alertDescription = computed(() => {
   const studentCount = Number(stats.value.student_total || 0)
   const pending = Number(stats.value.homework_pending || 0)
   const risk = Number(stats.value.risk_student_count || 0)
+  const noticeUnread = Number(stats.value.notice_unread || 0)
   if (risk > 0) {
     return `\u5f53\u524d\u6709 ${risk} \u540d\u5b66\u751f\u9700\u8981\u91cd\u70b9\u8ddf\u8fdb\uff0c\u5efa\u8bae\u4f18\u5148\u5173\u6ce8\u5b66\u4e1a\u9884\u8b66\u4e0e\u4f5c\u4e1a\u5b8c\u6210\u60c5\u51b5\u3002`
+  }
+  if (noticeUnread > 0) {
+    return `\u5f53\u524d\u6709 ${noticeUnread} \u6761\u672a\u8bfb\u6559\u52a1\u901a\u77e5\uff0c\u5efa\u8bae\u4f18\u5148\u67e5\u770b\u6559\u5b66\u68c0\u67e5\u3001\u4f1a\u8bae\u5b89\u6392\u4e0e\u653f\u7b56\u53d8\u66f4\u3002`
   }
   if (pending > 0) {
     return `\u5f53\u524d\u5171\u6709 ${pending} \u4efd\u4f5c\u4e1a\u5f85\u6279\u6539\uff0c\u8986\u76d6 ${studentCount} \u540d\u5b66\u751f\u3002`
@@ -205,6 +212,9 @@ const focusTags = computed(() => {
   }
   if (Number(stats.value.risk_student_count || 0) > 0) {
     tags.push(`\u98ce\u9669\u5b66\u751f ${stats.value.risk_student_count} \u540d`)
+  }
+  if (Number(stats.value.notice_unread || 0) > 0) {
+    tags.push(`\u672a\u8bfb\u901a\u77e5 ${stats.value.notice_unread} \u6761`)
   }
   if (Number(stats.value.student_total || 0) > 0) {
     tags.push(`\u5728\u8bfe\u5b66\u751f ${stats.value.student_total} \u540d`)
@@ -270,6 +280,15 @@ const quickEntries = computed(() => {
       bg: '#fff7ed',
       candidates: ['/teacher/evaluation'],
       titles: ['\u8bfe\u7a0b\u8bc4\u4ef7'],
+    },
+    {
+      title: '\u901a\u77e5\u516c\u544a',
+      meta: `${noticeUnreadLabel} ${stats.value.notice_unread ?? 0} \u6761`,
+      icon: 'Bell',
+      color: '#7C3AED',
+      bg: '#f5f3ff',
+      candidates: ['/teacher/notice'],
+      titles: ['\u901a\u77e5\u516c\u544a', '\u6559\u52a1\u901a\u77e5'],
     },
   ]
 })

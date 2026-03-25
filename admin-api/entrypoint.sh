@@ -9,7 +9,6 @@ python createDatabase.py
 
 # 2. 数据库迁移
 echo "正在执行数据库迁移..."
-python manage.py makemigrations
 python manage.py migrate
 
 # 3. 初始化基础数据

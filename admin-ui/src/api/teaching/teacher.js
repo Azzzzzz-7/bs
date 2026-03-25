@@ -44,6 +44,10 @@ export function gradeHomework(data) {
   return request({ url: '/teaching/teacher/homework/grade', method: 'post', data })
 }
 
+export function publishHomeworkResult(data) {
+  return request({ url: '/teaching/teacher/homework/result', method: 'post', data })
+}
+
 export function listMaterial(query) {
   return request({ url: '/teaching/teacher/material', method: 'get', params: query })
 }
@@ -83,6 +87,14 @@ export function addPlan(data) {
 
 export function listEvaluation(query) {
   return request({ url: '/teaching/teacher/evaluation', method: 'get', params: query })
+}
+
+export function listTeacherNotice(query) {
+  return request({ url: '/teaching/teacher/notice', method: 'get', params: query })
+}
+
+export function readTeacherNotice(data) {
+  return request({ url: '/teaching/teacher/notice/read', method: 'post', data })
 }
 
 export function getTeacherDashboard() {

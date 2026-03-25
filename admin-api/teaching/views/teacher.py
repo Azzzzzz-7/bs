@@ -20,6 +20,16 @@ from web.paginator import StandardResultsSetPagination
 from web.system.views import permAuth
 
 
+def _to_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return False
+
+
 class TeacherTaskView(APIView):
 
     @permAuth("teaching:teacher:task:list")
@@ -382,8 +392,31 @@ class HomeworkResultView(APIView):
         user_info = request.headers.user_info
         userId = user_info.get('user', {}).get('userId', '')
 
+        homework_id = request.data.get('homeworkId')
         submission_id = request.data.get('submissionId')
-        is_excellent = request.data.get('isExcellent', False)
+        is_excellent = _to_bool(request.data.get('isExcellent', False))
+
+        if homework_id:
+            homework = Homework.objects.filter(
+                id=homework_id,
+                task__teacher__userId=userId
+            ).first()
+            if not homework:
+                return JsonResponse(ResultJson(ret=(500, '作业不存在或无权操作', None)).result)
+            if timezone.now() < homework.deadline:
+                return JsonResponse(ResultJson(ret=(500, '作业尚未截止，暂不能发布批改结果', None)).result)
+            if not HomeworkSubmission.objects.filter(homework=homework, status='1').exists():
+                return JsonResponse(ResultJson(ret=(500, '请至少完成一份作业批改后再发布', None)).result)
+
+            Homework.objects.filter(id=homework.id).update(
+                result_published=True,
+                result_publish_time=timezone.now(),
+                is_excellent=HomeworkSubmission.objects.filter(
+                    homework=homework,
+                    is_excellent=True
+                ).exists()
+            )
+            return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
 
         if not submission_id:
             return JsonResponse(ResultJson(ret=(500, '缺少submissionId', None)).result)
@@ -394,9 +427,13 @@ class HomeworkResultView(APIView):
         if not sub:
             return JsonResponse(ResultJson(ret=(500, '提交记录不存在或无权操作', None)).result)
 
-        HomeworkSubmission.objects.filter(id=submission_id).update(is_excellent=bool(is_excellent))
-        if is_excellent:
-            Homework.objects.filter(id=sub.homework_id).update(is_excellent=True)
+        HomeworkSubmission.objects.filter(id=submission_id).update(is_excellent=is_excellent)
+        Homework.objects.filter(id=sub.homework_id).update(
+            is_excellent=HomeworkSubmission.objects.filter(
+                homework_id=sub.homework_id,
+                is_excellent=True
+            ).exists()
+        )
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
 
     @permAuth("teaching:teacher:homework:list")
@@ -405,6 +442,7 @@ class HomeworkResultView(APIView):
         userId = user_info.get('user', {}).get('userId', '')
 
         taskId = request.GET.get('taskId')
+        homeworkId = request.GET.get('homeworkId')
         qs = HomeworkSubmission.objects.filter(
             is_excellent=True,
             homework__task__teacher__userId=userId
@@ -412,6 +450,8 @@ class HomeworkResultView(APIView):
 
         if taskId:
             qs = qs.filter(homework__task_id=taskId)
+        if homeworkId:
+            qs = qs.filter(homework_id=homeworkId)
 
         paginator = StandardResultsSetPagination()
         data = paginator.paginate_queryset_count(qs, request, view=self, serializer=HomeworkSubmissionSerializer)

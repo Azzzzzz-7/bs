@@ -16,7 +16,7 @@ from teaching.views import (
     TeacherPlanUploadView, TeacherPlanView, AdminPlanView,
     StudentEvaluationView, TeacherEvaluationView,
     AdminDashboardView, TeacherDashboardView, StudentDashboardView,
-    TeacherNoticeView, StudentNoticeView, NoticeReadView,
+    TeacherNoticeView, StudentNoticeView, TeacherNoticeReadView, StudentNoticeReadView,
     AutoScheduleView,
     OCRGradeView, TeacherProfileView,
 )
@@ -95,8 +95,9 @@ urlpatterns = [
     path('student/dashboard', StudentDashboardView.as_view()),
 
     path('teacher/notice', TeacherNoticeView.as_view()),
+    path('teacher/notice/read', TeacherNoticeReadView.as_view()),
     path('student/notice', StudentNoticeView.as_view()),
-    path('student/notice/read', NoticeReadView.as_view()),
+    path('student/notice/read', StudentNoticeReadView.as_view()),
 
     path('teacher/homework/ocr/grade', OCRGradeView.as_view()),
 ]

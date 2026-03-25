@@ -22,7 +22,7 @@ from teaching.views.adjustment import (
 from teaching.views.plan import TeacherPlanUploadView, TeacherPlanView, AdminPlanView
 from teaching.views.evaluation import StudentEvaluationView, TeacherEvaluationView
 from teaching.views.dashboard import AdminDashboardView, TeacherDashboardView, StudentDashboardView
-from teaching.views.notice import TeacherNoticeView, StudentNoticeView, NoticeReadView
+from teaching.views.notice_center import TeacherNoticeView, StudentNoticeView, TeacherNoticeReadView, StudentNoticeReadView
 from teaching.views.schedule import AutoScheduleView
 from teaching.views.ocr import OCRGradeView
 from teaching.views.teacher_profile import TeacherProfileView

@@ -12,6 +12,16 @@ from web.paginator import StandardResultsSetPagination
 from web.system.views import permAuth
 
 
+def _to_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return False
+
+
 class HomeworkSubmissionListView(APIView):
 
     @permAuth("teaching:teacher:homework:list")
@@ -47,6 +57,7 @@ class HomeworkGradeView(APIView):
         score = request.data.get("score")
         review_comment = request.data.get("reviewComment", "")
         review_annotations = request.data.get("reviewAnnotations", [])
+        is_excellent = _to_bool(request.data.get("isExcellent", False))
 
         if not submission_id or score in (None, ""):
             return JsonResponse(ResultJson(ret=(500, "参数不完整", None)).result)
@@ -66,6 +77,7 @@ class HomeworkGradeView(APIView):
         submission.review_comment = review_comment or ""
         submission.review_annotations = review_annotations
         submission.review_time = timezone.now()
+        submission.is_excellent = is_excellent
         submission.save(
             update_fields=[
                 "score",
@@ -73,8 +85,16 @@ class HomeworkGradeView(APIView):
                 "review_comment",
                 "review_annotations",
                 "review_time",
+                "is_excellent",
                 "update_time",
             ]
+        )
+
+        Homework.objects.filter(id=submission.homework_id).update(
+            is_excellent=HomeworkSubmission.objects.filter(
+                homework_id=submission.homework_id,
+                is_excellent=True,
+            ).exists()
         )
 
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)

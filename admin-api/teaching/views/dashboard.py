@@ -10,7 +10,6 @@ from teaching.models import (
     Homework,
     HomeworkSubmission,
     MaterialLog,
-    NoticeReadLog,
     Score,
     StudentAnalysis,
     StudentCourse,
@@ -29,6 +28,12 @@ from teaching.serializers import (
     TeachingTaskSerializer,
 )
 from teaching.utils.algorithm import UserCF
+from teaching.utils.notice_access import (
+    annotate_notice_read_state,
+    get_student_notice_queryset,
+    get_student_task_ids,
+    get_teacher_notice_queryset,
+)
 from utils.myResFormat import ResultJson, ResultCode
 from web.models import SystemDept, SystemUser
 from web.system.views import permAuth
@@ -186,28 +191,26 @@ def _build_teacher_attendance_overview(task_qs) -> dict:
     }
 
 
-def _get_student_notice_queryset(student: SystemUser, task_ids: list):
-    return TeachingNotice.objects.filter(
-        Q(target_task__isnull=True, status="1") |
-        Q(target_task_id__in=task_ids, status="1")
-    ).select_related(
-        "target_dept", "creator", "target_task", "target_task__course"
-    ).order_by("-publish_time", "-create_time")
-
-
 def _build_student_notice_payload(student: SystemUser, task_ids: list, limit: int = 5):
-    notice_qs = _get_student_notice_queryset(student, task_ids)
+    notice_qs = get_student_notice_queryset(student, task_ids)
     notice_list = list(notice_qs[:limit])
     data = TeachingNoticeSerializer(notice_list, many=True).data
-
-    notice_ids = [item["id"] for item in data]
-    read_ids = set(
-        NoticeReadLog.objects.filter(user=student, notice_id__in=notice_ids).values_list("notice_id", flat=True)
-    )
-    for item in data:
-        item["is_read"] = item["id"] in read_ids
+    annotate_notice_read_state(data, student)
 
     unread_count = notice_qs.exclude(noticereadlog__user=student).distinct().count()
+    return {
+        "unread_count": unread_count,
+        "recent": data,
+    }
+
+
+def _build_teacher_notice_payload(teacher: SystemUser, limit: int = 5):
+    notice_qs = get_teacher_notice_queryset(teacher)
+    notice_list = list(notice_qs[:limit])
+    data = TeachingNoticeSerializer(notice_list, many=True).data
+    annotate_notice_read_state(data, teacher)
+
+    unread_count = notice_qs.exclude(noticereadlog__user=teacher).distinct().count()
     return {
         "unread_count": unread_count,
         "recent": data,
@@ -362,7 +365,11 @@ class TeacherDashboardView(APIView):
         user_info = request.headers.user_info
         userId = user_info.get("user", {}).get("userId", "")
 
-        teacher_tasks = TeachingTask.objects.filter(teacher__userId=userId).select_related("course")
+        teacher = SystemUser.objects.filter(userId=userId).first()
+        if not teacher:
+            return JsonResponse(ResultJson(ret=(500, "\u6559\u5e08\u4fe1\u606f\u4e0d\u5b58\u5728", None)).result)
+
+        teacher_tasks = TeachingTask.objects.filter(teacher=teacher).select_related("course")
         task_ids = list(teacher_tasks.values_list("id", flat=True))
         task_count = len(task_ids)
 
@@ -379,6 +386,7 @@ class TeacherDashboardView(APIView):
         current_semester = teacher_tasks.order_by("-semester").values_list("semester", flat=True).first()
         semester_tasks = teacher_tasks.filter(semester=current_semester) if current_semester else teacher_tasks.none()
         attendance_overview = _build_teacher_attendance_overview(semester_tasks)
+        notice_payload = _build_teacher_notice_payload(teacher)
 
         return JsonResponse(ResultJson(ResultCode.SUCCESS, data={
             "task_count": task_count,
@@ -386,6 +394,8 @@ class TeacherDashboardView(APIView):
             "homework_pending": homework_pending,
             "risk_student_count": risk_student_count,
             "attendance_overview": attendance_overview,
+            "notice_unread": notice_payload["unread_count"],
+            "notices": notice_payload,
         }).result)
 
 
@@ -403,7 +413,7 @@ class StudentDashboardView(APIView):
         course_qs = StudentCourse.objects.filter(student=student).select_related(
             "task", "task__course", "task__teacher"
         ).order_by("-task__semester", "task__course__name")
-        task_ids = list(course_qs.values_list("task_id", flat=True))
+        task_ids = get_student_task_ids(student)
 
         available_qs = TeachingTask.objects.exclude(id__in=task_ids).select_related(
             "course", "teacher"
