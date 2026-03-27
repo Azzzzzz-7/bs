@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from teaching.models import Homework, HomeworkSubmission
 from teaching.serializers import HomeworkSubmissionSerializer
+from teaching.utils.objective_grading import build_question_accuracy_stats, normalize_homework_questions
 from utils.myResFormat import ResultCode, ResultJson
 from web.paginator import StandardResultsSetPagination
 from web.system.views import permAuth
@@ -98,3 +99,36 @@ class HomeworkGradeView(APIView):
         )
 
         return JsonResponse(ResultJson(ResultCode.SUCCESS).result)
+
+
+class HomeworkObjectiveStatsView(APIView):
+
+    @permAuth("teaching:teacher:homework:list")
+    def get(self, request: Request, pk: str, *args, **kwargs):
+        user_info = request.headers.user_info
+        user_id = user_info.get("user", {}).get("userId", "")
+
+        homework = Homework.objects.filter(id=pk, task__teacher__userId=user_id).first()
+        if not homework:
+            return JsonResponse(ResultJson(ret=(500, "作业不存在或无权访问", None)).result)
+
+        try:
+            objective_questions, _ = normalize_homework_questions(homework.objective_questions or [])
+        except ValueError:
+            objective_questions = []
+
+        grading_items = list(
+            HomeworkSubmission.objects.filter(homework=homework, status="1")
+            .values_list("objective_grading", flat=True)
+        )
+        grading_items = [item for item in grading_items if isinstance(item, dict) and item]
+
+        stats = build_question_accuracy_stats(objective_questions, grading_items)
+        stats.update(
+            {
+                "has_objective_questions": bool(objective_questions),
+                "objective_question_count": len(objective_questions),
+                "objective_total_score": float(homework.objective_total_score or 0),
+            }
+        )
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=stats).result)

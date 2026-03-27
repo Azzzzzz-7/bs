@@ -44,6 +44,22 @@ export function gradeHomework(data) {
   return request({ url: '/teaching/teacher/homework/grade', method: 'post', data })
 }
 
+export function ocrGradeHomework(data) {
+  return request({
+    url: '/teaching/teacher/homework/ocr/grade',
+    method: 'post',
+    data,
+    headers: {
+      'Content-Type': 'multipart/form-data',
+      repeatSubmit: false
+    }
+  })
+}
+
+export function getHomeworkObjectiveStats(homeworkId) {
+  return request({ url: '/teaching/teacher/homework/' + homeworkId + '/objective/stats', method: 'get' })
+}
+
 export function publishHomeworkResult(data) {
   return request({ url: '/teaching/teacher/homework/result', method: 'post', data })
 }
@@ -58,6 +74,14 @@ export function uploadMaterial(data) {
 
 export function delMaterial(id) {
   return request({ url: '/teaching/teacher/material/' + id, method: 'delete' })
+}
+
+export function getMaterialRecommendations(query) {
+  return request({ url: '/teaching/teacher/material/recommend', method: 'get', params: query })
+}
+
+export function shareRecommendedMaterials(data) {
+  return request({ url: '/teaching/teacher/material/recommend/share', method: 'post', data })
 }
 
 export function listAdjustment(query) {
@@ -89,12 +113,37 @@ export function listEvaluation(query) {
   return request({ url: '/teaching/teacher/evaluation', method: 'get', params: query })
 }
 
+export function getTeacherEvaluationReport(query) {
+  return request({
+    url: '/teaching/teacher/evaluation/report',
+    method: 'get',
+    params: query,
+    silentHttpStatus: [404]
+  })
+}
+
 export function listTeacherNotice(query) {
   return request({ url: '/teaching/teacher/notice', method: 'get', params: query })
 }
 
+export function addTeacherNotice(data) {
+  return request({ url: '/teaching/teacher/notice', method: 'post', data })
+}
+
 export function readTeacherNotice(data) {
   return request({ url: '/teaching/teacher/notice/read', method: 'post', data })
+}
+
+export function revokeTeacherNotice(id) {
+  return request({ url: '/teaching/teacher/notice/' + id + '/revoke', method: 'post' })
+}
+
+export function resendTeacherNotice(id) {
+  return request({ url: '/teaching/teacher/notice/' + id + '/resend', method: 'post' })
+}
+
+export function getTeacherNoticeReadStatus(id, query) {
+  return request({ url: '/teaching/teacher/notice/' + id + '/read-status', method: 'get', params: query })
 }
 
 export function getTeacherDashboard() {
@@ -103,4 +152,8 @@ export function getTeacherDashboard() {
 
 export function getScoreStats(query) {
   return request({ url: '/teaching/teacher/score/stats', method: 'get', params: query })
+}
+
+export function getScoreIntelligence(query) {
+  return request({ url: '/teaching/teacher/score/intelligence', method: 'get', params: query })
 }

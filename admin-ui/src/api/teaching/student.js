@@ -78,6 +78,10 @@ export function listNotice(query) {
   return request({ url: '/teaching/student/notice', method: 'get', params: query })
 }
 
+export function getNoticeSummary() {
+  return request({ url: '/teaching/student/notice/summary', method: 'get' })
+}
+
 export function readNotice(data) {
   return request({ url: '/teaching/student/notice/read', method: 'post', data })
 }

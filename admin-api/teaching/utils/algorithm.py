@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from typing import Optional
 
 import numpy as np
@@ -212,31 +213,32 @@ class AcademicAnalyzer:
 
 class UserCF:
 
-    def recommend(self, user_id, top_k=5, neighbor_k=10):
+    @staticmethod
+    def _build_user_items():
         from teaching.models import MaterialLog
-        from web.models import SystemUser
-
-        student = SystemUser.objects.filter(userId=user_id).first()
-        if not student:
-            return []
-
         logs = MaterialLog.objects.values_list('student_id', 'material_id')
-        user_items: dict[int, set] = {}
+        user_items: dict[int, set[int]] = defaultdict(set)
         for sid, mid in logs:
-            user_items.setdefault(sid, set()).add(mid)
+            user_items[int(sid)].add(int(mid))
+        return user_items
 
-        my_items = user_items.get(student.id, set())
-        if not my_items:
-            return []
+    @staticmethod
+    def _recommend_with_scores(target_items, user_items, exclude_user_ids=None, top_k=5, neighbor_k=10):
+        target_items = set(target_items or [])
+        if not target_items:
+            return {}
 
+        exclude_ids = set(exclude_user_ids or [])
         similarities = []
         for other_id, other_items in user_items.items():
-            if other_id == student.id:
+            if other_id in exclude_ids:
                 continue
-            inter = len(my_items & other_items)
+            inter = len(target_items & other_items)
             if inter == 0:
                 continue
-            union = len(my_items | other_items)
+            union = len(target_items | other_items)
+            if union == 0:
+                continue
             similarities.append((other_id, inter / union, other_items))
 
         similarities.sort(key=lambda x: -x[1])
@@ -244,11 +246,77 @@ class UserCF:
 
         candidate_scores: dict[int, float] = {}
         for _, sim, items in neighbors:
-            for mid in items - my_items:
-                candidate_scores[mid] = candidate_scores.get(mid, 0) + sim
+            for mid in items - target_items:
+                candidate_scores[mid] = candidate_scores.get(mid, 0.0) + float(sim)
 
-        ranked = sorted(candidate_scores.items(), key=lambda x: -x[1])
-        return [mid for mid, _ in ranked[:top_k]]
+        if not candidate_scores:
+            return {}
+
+        ranked = sorted(candidate_scores.items(), key=lambda x: -x[1])[:top_k]
+        return {int(mid): round(float(score), 6) for mid, score in ranked}
+
+    def recommend(self, user_id, top_k=5, neighbor_k=10):
+        from web.models import SystemUser
+
+        student = SystemUser.objects.filter(userId=user_id).first()
+        if not student:
+            return []
+
+        user_items = self._build_user_items()
+        my_items = user_items.get(int(student.id), set())
+        if not my_items:
+            return []
+
+        score_map = self._recommend_with_scores(
+            target_items=my_items,
+            user_items=user_items,
+            exclude_user_ids={int(student.id)},
+            top_k=top_k,
+            neighbor_k=neighbor_k,
+        )
+        return list(score_map.keys())
+
+    def recommend_with_scores_for_group(self, student_ids, top_k=20, neighbor_k=20):
+        student_ids = [int(sid) for sid in (student_ids or []) if sid]
+        if not student_ids:
+            return {}
+
+        user_items = self._build_user_items()
+        group_items = set()
+        for sid in student_ids:
+            group_items.update(user_items.get(sid, set()))
+
+        score_map = self._recommend_with_scores(
+            target_items=group_items,
+            user_items=user_items,
+            exclude_user_ids=set(student_ids),
+            top_k=max(top_k * 2, 20),
+            neighbor_k=neighbor_k,
+        )
+        if not score_map:
+            return {}
+
+        item_users: dict[int, set[int]] = defaultdict(set)
+        for sid, items in user_items.items():
+            for mid in items:
+                item_users[mid].add(sid)
+
+        group_size = len(student_ids)
+        for mid in list(score_map.keys()):
+            overlap = len(item_users.get(mid, set()) & set(student_ids))
+            overlap_score = (overlap / group_size) if group_size else 0.0
+            score_map[mid] = round(float(score_map[mid]) + overlap_score, 6)
+
+        ranked = sorted(score_map.items(), key=lambda x: -x[1])[:top_k]
+        return {int(mid): float(score) for mid, score in ranked}
+
+    def recommend_for_group(self, student_ids, top_k=20, neighbor_k=20):
+        score_map = self.recommend_with_scores_for_group(
+            student_ids=student_ids,
+            top_k=top_k,
+            neighbor_k=neighbor_k,
+        )
+        return list(score_map.keys())
 
 
 POSITIVE_WORDS = [

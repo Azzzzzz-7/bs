@@ -10,6 +10,7 @@ const useUserStore = defineStore(
       id: '',
       name: '',
       avatar: '',
+      userType: '',
       roles: [],
       permissions: []
     }),
@@ -46,6 +47,7 @@ const useUserStore = defineStore(
             this.id = user.userId
             this.name = user.userName
             this.avatar = avatar
+            this.userType = user.userType || ''
             resolve(res)
           }).catch(error => {
             reject(error)
@@ -57,6 +59,10 @@ const useUserStore = defineStore(
         return new Promise((resolve, reject) => {
           logout(this.token).then(() => {
             this.token = ''
+            this.id = ''
+            this.name = ''
+            this.avatar = ''
+            this.userType = ''
             this.roles = []
             this.permissions = []
             removeToken()

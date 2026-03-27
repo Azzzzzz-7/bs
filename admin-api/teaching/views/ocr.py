@@ -1,57 +1,92 @@
-import re
+import os
+from decimal import Decimal
+
+from django.conf import settings
 from django.http.response import JsonResponse
+from django.utils import timezone
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-from teaching.models import Homework, HomeworkSubmission
-from utils.myResFormat import ResultJson, ResultCode
+from teaching.models import HomeworkSubmission
+from teaching.utils.objective_grading import (
+    extract_answers_from_text,
+    grade_objective_questions,
+    normalize_homework_questions,
+)
+from utils.myResFormat import ResultCode, ResultJson
 from web.system.views import permAuth
 
+SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
 
-def _ocr_extract_text(image_file) -> str:
+
+def _ocr_extract_text(image_bytes) -> str:
     try:
         from paddleocr import PaddleOCR
         import numpy as np
         from PIL import Image
         import io
 
-        ocr = PaddleOCR(use_angle_cls=True, lang='ch', show_log=False)
-        img = Image.open(io.BytesIO(image_file.read())).convert('RGB')
-        result = ocr.ocr(np.array(img), cls=True)
+        ocr = PaddleOCR(use_angle_cls=True, lang="ch", show_log=False)
+        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        result = ocr.ocr(np.array(image), cls=True)
         lines = []
         for line in (result or []):
             for item in (line or []):
                 if isinstance(item, list) and len(item) == 2:
-                    text, conf = item[1] if isinstance(item[1], tuple) else (item[1], 1.0)
+                    text, _ = item[1] if isinstance(item[1], tuple) else (item[1], 1.0)
                     lines.append(str(text))
         return "\n".join(lines)
-    except Exception as e:
-        raise RuntimeError(f"OCR识别失败: {e}")
+    except Exception as exc:
+        raise RuntimeError(f"OCR识别失败: {exc}")
 
 
-def _parse_answers(text: str) -> dict[str, str]:
-    pattern = re.compile(r'第?\s*(\d+)\s*[题题目]?\s*[：:。.]\s*([A-Da-d√×TtFf对错是否]{1,3})', re.MULTILINE)
-    answers = {}
-    for m in pattern.finditer(text):
-        num = m.group(1)
-        ans = m.group(2).strip().upper()
-        ans = ans.replace('√', 'T').replace('×', 'F').replace('对', 'T').replace('错', 'F')
-        answers[num] = ans
-    return answers
+def _resolve_media_file(file_url: str) -> str:
+    if not file_url or not file_url.startswith("/media/"):
+        return ""
+
+    media_root = os.path.abspath(settings.MEDIA_ROOT)
+    relative_path = file_url[len("/media/") :]
+    file_path = os.path.abspath(os.path.join(media_root, relative_path))
+    if os.path.commonpath([media_root, file_path]) != media_root:
+        return ""
+    if not os.path.isfile(file_path):
+        return ""
+    return file_path
 
 
-def _grade(student_answers: dict[str, str], standard_answers: dict[str, str]) -> dict:
-    total = len(standard_answers)
-    correct = 0
-    details = {}
-    for num, std in standard_answers.items():
-        stu = student_answers.get(num, '')
-        is_correct = stu.upper() == std.upper()
-        if is_correct:
-            correct += 1
-        details[num] = {'standard': std, 'student': stu, 'correct': is_correct}
-    score = round(correct / total * 100, 2) if total > 0 else 0
-    return {'total': total, 'correct': correct, 'score': score, 'details': details}
+def _extract_text_for_submission(request: Request, submission: HomeworkSubmission):
+    image_file = request.FILES.get("image")
+    if image_file:
+        return _ocr_extract_text(image_file.read()), "upload_image"
+
+    local_file = _resolve_media_file(submission.file_url or "")
+    if local_file:
+        ext = os.path.splitext(local_file)[1].lower()
+        if ext in SUPPORTED_IMAGE_EXTENSIONS:
+            with open(local_file, "rb") as file_obj:
+                return _ocr_extract_text(file_obj.read()), "submission_attachment"
+
+    if isinstance(submission.objective_answers, dict):
+        def _sort_key(raw_key):
+            try:
+                return int(str(raw_key))
+            except (TypeError, ValueError):
+                return 9999
+
+        answer_lines = []
+        for key in sorted(submission.objective_answers.keys(), key=_sort_key):
+            value = str(submission.objective_answers.get(key) or "").strip()
+            if not value:
+                continue
+            answer_lines.append(f"{key}. {value}")
+        if answer_lines:
+            return "\n".join(answer_lines), "submission_objective_answers"
+
+    content_text = (submission.content or "").strip()
+    if content_text:
+        return content_text, "submission_text"
+
+    raise RuntimeError("No recognizable answer content found. Upload an answer image or ask the student to submit readable text.")
 
 
 class OCRGradeView(APIView):
@@ -59,46 +94,61 @@ class OCRGradeView(APIView):
     @permAuth("teaching:teacher:homework:edit")
     def post(self, request: Request, *args, **kwargs):
         user_info = request.headers.user_info
-        userId = user_info.get('user', {}).get('userId', '')
+        user_id = user_info.get("user", {}).get("userId", "")
 
-        submission_id = request.POST.get('submissionId') or request.data.get('submissionId')
-        standard_raw = request.POST.get('standardAnswers') or request.data.get('standardAnswers', '')
+        submission_id = request.POST.get("submissionId") or request.data.get("submissionId")
+        if not submission_id:
+            return JsonResponse(ResultJson(ret=(500, "缺少 submissionId", None)).result)
 
-        if not submission_id or not standard_raw:
-            return JsonResponse(ResultJson(ret=(500, '缺少submissionId或standardAnswers', None)).result)
-
-        sub = HomeworkSubmission.objects.filter(
-            id=submission_id, homework__task__teacher__userId=userId
-        ).first()
-        if not sub:
-            return JsonResponse(ResultJson(ret=(500, '提交记录不存在或无权操作', None)).result)
-
-        image_file = request.FILES.get('image')
-        if not image_file:
-            return JsonResponse(ResultJson(ret=(500, '请上传答题图片', None)).result)
+        submission = (
+            HomeworkSubmission.objects.filter(
+                id=submission_id,
+                homework__task__teacher__userId=user_id,
+            )
+            .select_related("homework")
+            .first()
+        )
+        if not submission:
+            return JsonResponse(ResultJson(ret=(500, "提交记录不存在或无权操作", None)).result)
 
         try:
-            text = _ocr_extract_text(image_file)
-        except RuntimeError as e:
-            return JsonResponse(ResultJson(ret=(500, str(e), None)).result)
+            objective_questions, _ = normalize_homework_questions(
+                submission.homework.objective_questions or []
+            )
+        except ValueError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
 
-        if isinstance(standard_raw, str):
-            try:
-                import json
-                standard_answers = json.loads(standard_raw)
-            except Exception:
-                standard_answers = _parse_answers(standard_raw)
-        else:
-            standard_answers = standard_raw
+        if not objective_questions:
+            return JsonResponse(ResultJson(ret=(500, "当前作业未配置客观题，无法进行OCR批改", None)).result)
 
-        student_answers = _parse_answers(text)
-        result = _grade(student_answers, standard_answers)
+        try:
+            recognized_text, source = _extract_text_for_submission(request, submission)
+        except RuntimeError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
 
-        HomeworkSubmission.objects.filter(id=submission_id).update(
-            score=result['score'], status='1'
+        student_answers = extract_answers_from_text(recognized_text)
+        grading = grade_objective_questions(objective_questions, student_answers)
+        objective_score = Decimal(str(grading.get("earned_score", 0))).quantize(Decimal("0.01"))
+
+        HomeworkSubmission.objects.filter(id=submission.id).update(
+            score=objective_score,
+            objective_score=objective_score,
+            status="1",
+            objective_answers=student_answers,
+            objective_grading=grading,
+            ocr_text=recognized_text,
+            ocr_time=timezone.now(),
+            review_time=timezone.now(),
         )
 
-        return JsonResponse(ResultJson(ResultCode.SUCCESS, data={
-            'ocr_text': text,
-            'grading': result,
-        }).result)
+        return JsonResponse(
+            ResultJson(
+                ResultCode.SUCCESS,
+                data={
+                    "recognition_source": source,
+                    "ocr_text": recognized_text,
+                    "objective_answers": student_answers,
+                    "grading": grading,
+                },
+            ).result
+        )

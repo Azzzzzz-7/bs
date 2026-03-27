@@ -164,6 +164,114 @@
             </div>
           </el-card>
 
+          <el-card shadow="never" class="mb8" style="background: #fdf6ec">
+            <template #header>
+              <div style="display: flex; align-items: center; justify-content: space-between">
+                <span style="font-weight: 600">智能考勤异常分析</span>
+                <el-button
+                  size="small"
+                  plain
+                  icon="Refresh"
+                  :loading="analysisLoading"
+                  :disabled="!currentTask"
+                  @click="fetchAttendanceAnalysis()"
+                >
+                  刷新分析
+                </el-button>
+              </div>
+            </template>
+
+            <el-row :gutter="12" style="margin-bottom: 12px">
+              <el-col :span="6">
+                <el-card shadow="hover" body-style="padding: 10px 12px">
+                  <div style="color: #909399; font-size: 12px">分析学生数</div>
+                  <div style="font-size: 20px; font-weight: 700">{{ analysisData.overview.analyzed_students || 0 }} 人</div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card shadow="hover" body-style="padding: 10px 12px">
+                  <div style="color: #909399; font-size: 12px">高风险学生</div>
+                  <div style="font-size: 20px; font-weight: 700; color: #f56c6c">{{ analysisData.overview.high_risk_students || 0 }} 人</div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card shadow="hover" body-style="padding: 10px 12px">
+                  <div style="color: #909399; font-size: 12px">预警条数</div>
+                  <div style="font-size: 20px; font-weight: 700; color: #e6a23c">{{ analysisData.overview.warning_count || 0 }} 条</div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card shadow="hover" body-style="padding: 10px 12px">
+                  <div style="color: #909399; font-size: 12px">分析时间</div>
+                  <div style="font-size: 14px; font-weight: 600; margin-top: 4px">{{ analysisData.generated_at || "-" }}</div>
+                </el-card>
+              </el-col>
+            </el-row>
+
+            <el-alert
+              title="系统将优先向学生端推送预警，教师端展示用于后续干预。"
+              type="success"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px"
+            />
+
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-card shadow="never" body-style="padding: 12px">
+                  <template #header><span>自动预警提醒</span></template>
+                  <div v-if="analysisData.warnings.length === 0" style="color: #909399">暂无明显异常预警</div>
+                  <div v-for="(item, index) in analysisData.warnings" :key="index" style="margin-bottom: 10px">
+                    <el-tag :type="analysisLevelType(item.level)" effect="dark" size="small">
+                      {{ item.level === "high" ? "高风险" : item.level === "medium" ? "中风险" : "提醒" }}
+                    </el-tag>
+                    <span style="margin-left: 8px; color: #303133">{{ item.message }}</span>
+                  </div>
+                </el-card>
+              </el-col>
+              <el-col :span="12">
+                <el-card shadow="never" body-style="padding: 12px">
+                  <template #header><span>高风险学生（Top 5）</span></template>
+                  <el-table :data="analysisData.high_risk_students.slice(0, 5)" size="small" border>
+                    <el-table-column label="学号" prop="username" width="110" />
+                    <el-table-column label="姓名" prop="studentName" width="90" />
+                    <el-table-column label="风险分" min-width="90">
+                      <template #default="scope">
+                        <span style="color: #f56c6c; font-weight: 600">{{ scope.row.risk_score }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="旷课率" min-width="90">
+                      <template #default="scope">{{ formatPercent(scope.row.absent_rate) }}</template>
+                    </el-table-column>
+                    <el-table-column label="群体" min-width="110" prop="cluster_name" />
+                  </el-table>
+                </el-card>
+              </el-col>
+            </el-row>
+
+            <el-card shadow="never" style="margin-top: 12px" body-style="padding: 12px">
+              <template #header><span>后续考勤风险预测（课程/班级）</span></template>
+              <el-table :data="analysisData.risk_forecast" size="small" border>
+                <el-table-column label="课程" prop="course_name" min-width="140" />
+                <el-table-column label="学期" prop="semester" width="100" />
+                <el-table-column label="风险分" width="90">
+                  <template #default="scope">
+                    <span style="font-weight: 600">{{ scope.row.risk_score }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="级别" width="90">
+                  <template #default="scope">
+                    <el-tag :type="scope.row.risk_level === 'high' ? 'danger' : scope.row.risk_level === 'medium' ? 'warning' : 'success'">
+                      {{ scope.row.risk_level === "high" ? "高" : scope.row.risk_level === "medium" ? "中" : "低" }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="原因" prop="reason" min-width="220" show-overflow-tooltip />
+                <el-table-column label="建议" prop="suggestion" min-width="220" show-overflow-tooltip />
+              </el-table>
+            </el-card>
+          </el-card>
+
           <el-table v-loading="attLoading" :data="attList" border stripe>
             <el-table-column type="index" label="序号" width="60" align="center" />
             <el-table-column label="学号" align="center" prop="username" width="140" />
@@ -260,7 +368,15 @@
 <script setup name="TeachingTeacherAttendance">
 import { ElMessageBox } from "element-plus";
 import { listMyTask } from "@/api/teaching/teacher";
-import { startSign, getSignState, listAttendance, updateAttendance, getAttendanceStats, generateAttendanceQr } from "@/api/teaching/attendance";
+import {
+  startSign,
+  getSignState,
+  listAttendance,
+  updateAttendance,
+  getAttendanceStats,
+  getAttendanceAnomalyAnalysis,
+  generateAttendanceQr,
+} from "@/api/teaching/attendance";
 import { getToken } from "@/utils/auth";
 import { createQrCodeDataUrl } from "@/utils/qrCode";
 import GesturePattern from "@/components/GesturePattern/index.vue";
@@ -273,7 +389,7 @@ const currentTask = ref(null);
 const week = ref(undefined);
 const signMode = ref("code");
 const gestureDraft = ref("");
-const attendanceDate = ref(buildTodayStr());
+const attendanceDate = ref("");
 
 const signState = ref(null);
 const countdown = ref(0);
@@ -286,6 +402,8 @@ let timer = null;
 const attList = ref([]);
 const attLoading = ref(false);
 const attendanceStats = ref(defaultAttendanceStats());
+const analysisLoading = ref(false);
+const analysisData = ref(defaultAnalysisData());
 
 const uploadRef = ref(null);
 const selectedUploadFile = ref(null);
@@ -353,6 +471,7 @@ function getTaskList() {
         currentTask.value = taskList.value[0];
       }
       checkSignState();
+      fetchAttendanceAnalysis();
     })
     .finally(() => {
       taskLoading.value = false;
@@ -368,7 +487,9 @@ function handleTaskChange(row) {
   resetQrState();
   clearTimer();
   attendanceStats.value = defaultAttendanceStats();
+  analysisData.value = defaultAnalysisData();
   checkSignState();
+  fetchAttendanceAnalysis();
   if (week.value) {
     getAttList();
   } else {
@@ -569,6 +690,30 @@ function defaultAttendanceStats() {
   };
 }
 
+function defaultAnalysisData() {
+  return {
+    generated_at: "",
+    overview: {
+      analyzed_students: 0,
+      high_risk_students: 0,
+      warning_count: 0,
+    },
+    warnings: [],
+    high_risk_students: [],
+    risk_forecast: [],
+  };
+}
+
+function analysisLevelType(level) {
+  return (
+    {
+      high: "danger",
+      medium: "warning",
+      low: "info",
+    }[String(level)] || "info"
+  );
+}
+
 function formatPercent(value) {
   const num = Number(value || 0);
   return `${num.toFixed(1)}%`;
@@ -578,7 +723,7 @@ function buildAttendanceQuery() {
   return {
     taskId: currentTask.value?.id,
     week: week.value,
-    date: attendanceDate.value || buildTodayStr(),
+    date: attendanceDate.value || undefined,
   };
 }
 
@@ -594,6 +739,42 @@ function fetchAttendanceStats(query) {
     })
     .catch(() => {
       attendanceStats.value = defaultAttendanceStats();
+    });
+}
+
+function fetchAttendanceAnalysis() {
+  if (!currentTask.value?.id) {
+    analysisData.value = defaultAnalysisData();
+    return;
+  }
+  const query = buildAttendanceQuery();
+  analysisLoading.value = true;
+  getAttendanceAnomalyAnalysis({
+    taskId: currentTask.value.id,
+    lookbackDays: 120,
+    week: query.week,
+    date: query.date,
+  })
+    .then((res) => {
+      const raw = res.data || {};
+      const defaults = defaultAnalysisData();
+      analysisData.value = {
+        ...defaults,
+        ...raw,
+        overview: {
+          ...defaults.overview,
+          ...(raw.overview || {}),
+        },
+        warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+        high_risk_students: Array.isArray(raw.high_risk_students) ? raw.high_risk_students : [],
+        risk_forecast: Array.isArray(raw.risk_forecast) ? raw.risk_forecast : [],
+      };
+    })
+    .catch(() => {
+      analysisData.value = defaultAnalysisData();
+    })
+    .finally(() => {
+      analysisLoading.value = false;
     });
 }
 
@@ -615,6 +796,7 @@ function getAttList() {
         _editStatus: item.status || undefined,
       }));
       fetchAttendanceStats(query);
+      fetchAttendanceAnalysis();
     })
     .finally(() => {
       attLoading.value = false;
@@ -635,6 +817,7 @@ function handleUpdateStatus(row) {
     row.status = row._editStatus;
     proxy.$modal.msgSuccess("修改成功");
     fetchAttendanceStats();
+    fetchAttendanceAnalysis();
   });
 }
 
@@ -666,7 +849,7 @@ function handleImport() {
   const query = buildAttendanceQuery();
   upload.data = {
     taskId: currentTask.value.id,
-    date: query.date,
+    date: query.date || buildTodayStr(),
     week: week.value,
   };
   upload.headers = { Authorization: "Bearer " + getToken() };
@@ -747,6 +930,22 @@ watch(signMode, (value) => {
   if (value !== "gesture" && !signState.value) {
     clearGestureDraft();
   }
+});
+
+watch([week, attendanceDate], ([currentWeek, currentDate], [prevWeek]) => {
+  if (!currentTask.value) {
+    return;
+  }
+  if (currentWeek !== prevWeek && currentDate) {
+    attendanceDate.value = "";
+    return;
+  }
+  if (!currentWeek) {
+    attList.value = [];
+    attendanceStats.value = defaultAttendanceStats();
+    return;
+  }
+  getAttList();
 });
 
 onBeforeUnmount(() => {

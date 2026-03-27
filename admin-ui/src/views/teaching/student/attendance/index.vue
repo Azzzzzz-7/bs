@@ -9,6 +9,27 @@
       @close="clearQrNotice"
     />
 
+    <el-card v-if="studentWarningData.warnings.length > 0" shadow="never" class="mb8" v-loading="warningLoading">
+      <template #header>
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <span>系统预警（先于教师提醒）</span>
+          <el-tag :type="studentWarningData.overall_level === 'high' ? 'danger' : studentWarningData.overall_level === 'medium' ? 'warning' : 'info'">
+            {{ studentWarningData.overall_level === "high" ? "高风险" : studentWarningData.overall_level === "medium" ? "中风险" : "提醒" }}
+          </el-tag>
+        </div>
+      </template>
+      <el-alert
+        v-for="(item, index) in studentWarningData.warnings"
+        :key="`${item.task_id}-${index}`"
+        :title="item.message"
+        :description="item.suggestion"
+        :type="warningAlertType(item.level)"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 8px"
+      />
+    </el-card>
+
     <el-card shadow="never" class="mb8">
       <template #header><span>立即签到</span></template>
 
@@ -120,7 +141,7 @@
 <script setup name="TeachingStudentAttendance">
 import GesturePattern from "@/components/GesturePattern/index.vue";
 import { listMyCourse } from "@/api/teaching/student";
-import { studentSign, getMyAttendance, getStudentSignState, scanAttendanceQr } from "@/api/teaching/attendance";
+import { studentSign, getMyAttendance, getStudentSignState, scanAttendanceQr, getStudentAttendanceWarning } from "@/api/teaching/attendance";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -134,6 +155,8 @@ const stateLoading = ref(false);
 const signing = ref(false);
 const handledQrToken = ref("");
 const qrNotice = reactive({ type: "info", text: "" });
+const studentWarningData = ref(defaultStudentWarningData());
+const warningLoading = ref(false);
 
 const dataList = ref([]);
 const loading = ref(true);
@@ -162,6 +185,23 @@ function modeLabel(mode) {
   );
 }
 
+function defaultStudentWarningData() {
+  return {
+    overall_level: "low",
+    warnings: [],
+  };
+}
+
+function warningAlertType(level) {
+  return (
+    {
+      high: "error",
+      medium: "warning",
+      low: "info",
+    }[String(level)] || "info"
+  );
+}
+
 function setQrNotice(type, text) {
   qrNotice.type = type;
   qrNotice.text = text;
@@ -180,6 +220,33 @@ function normalizeQueryValue(value) {
 
 function clearGesture() {
   gestureValue.value = "";
+}
+
+function fetchStudentWarnings(silent = true) {
+  const params = { lookbackDays: 60 };
+  if (signForm.taskId) {
+    params.taskId = signForm.taskId;
+  }
+
+  warningLoading.value = true;
+  return getStudentAttendanceWarning(params)
+    .then((res) => {
+      const raw = res.data || {};
+      studentWarningData.value = {
+        overall_level: raw.overall_level || "low",
+        warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+      };
+    })
+    .catch((error) => {
+      studentWarningData.value = defaultStudentWarningData();
+      if (!silent) {
+        return Promise.reject(error);
+      }
+      return null;
+    })
+    .finally(() => {
+      warningLoading.value = false;
+    });
 }
 
 function clearQrQuery() {
@@ -202,8 +269,11 @@ function getCourseList() {
       signForm.taskId = courseList.value[0].task;
       queryParams.taskId = courseList.value[0].task;
       refreshSignState(true);
+      fetchStudentWarnings(true);
       getList();
+      return;
     }
+    fetchStudentWarnings(true);
   });
 }
 
@@ -241,6 +311,7 @@ function handleTaskChange() {
   queryParams.pageNum = 1;
   resetSignInputs();
   refreshSignState(true);
+  fetchStudentWarnings(true);
   getList();
 }
 
@@ -264,6 +335,7 @@ function handleCodeSign() {
       proxy.$modal.msgSuccess("签到成功");
       resetSignInputs();
       refreshSignState(true);
+      fetchStudentWarnings(true);
       getList();
     })
     .finally(() => {
@@ -291,6 +363,7 @@ function handleGestureSign() {
       proxy.$modal.msgSuccess("签到成功");
       resetSignInputs();
       refreshSignState(true);
+      fetchStudentWarnings(true);
       getList();
     })
     .finally(() => {
@@ -310,6 +383,7 @@ function handleQrSign(token) {
       setQrNotice("success", "二维码签到成功");
       proxy.$modal.msgSuccess("二维码签到成功");
       refreshSignState(true);
+      fetchStudentWarnings(true);
       getList();
     })
     .catch((error) => {

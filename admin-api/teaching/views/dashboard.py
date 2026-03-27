@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from teaching.models import (
     Attendance,
     Course,
+    CourseAdjustment,
     CourseEvaluation,
     Homework,
     HomeworkSubmission,
@@ -332,6 +333,8 @@ class AdminDashboardView(APIView):
         task_count = TeachingTask.objects.count()
         notice_count = TeachingNotice.objects.count()
         published_notice_count = TeachingNotice.objects.filter(status="1").count()
+        adjustment_total_count = CourseAdjustment.objects.count()
+        adjustment_pending_count = CourseAdjustment.objects.filter(status="0").count()
 
         dept_qs = (
             SystemUser.objects.filter(userType="02", delFlag="0")
@@ -354,6 +357,8 @@ class AdminDashboardView(APIView):
             "task_count": task_count,
             "notice_count": notice_count,
             "published_notice_count": published_notice_count,
+            "adjustment_total_count": adjustment_total_count,
+            "adjustment_pending_count": adjustment_pending_count,
             "dept_distribution": dept_distribution,
         }).result)
 

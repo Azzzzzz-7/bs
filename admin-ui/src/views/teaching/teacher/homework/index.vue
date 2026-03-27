@@ -64,6 +64,14 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="客观题" width="160" align="center">
+              <template #default="scope">
+                <el-tag v-if="scope.row.objective_question_count" type="primary" effect="light">
+                  {{ scope.row.objective_question_count }} 题 / {{ scope.row.objective_total_score }} 分
+                </el-tag>
+                <span v-else class="text-muted">无</span>
+              </template>
+            </el-table-column>
             <el-table-column label="结果状态" width="150" align="center">
               <template #default="scope">
                 <el-tag :type="getPublishStatusType(scope.row)" effect="light">
@@ -121,6 +129,90 @@
         <el-form-item label="作业要求" prop="content">
           <editor v-model="hwForm.content" :min-height="220" />
         </el-form-item>
+        <el-divider content-position="left">客观题配置（可选）</el-divider>
+        <div class="objective-config">
+          <div class="objective-config__header">
+            <span>支持选择题、填空题、判断题。学生端会同步展示题干和题型。</span>
+            <div class="objective-config__actions">
+              <el-button plain size="small" @click="addObjectiveQuestion('single_choice')">新增选择题</el-button>
+              <el-button plain size="small" @click="addObjectiveQuestion('fill_blank')">新增填空题</el-button>
+              <el-button plain size="small" @click="addObjectiveQuestion('judge')">新增判断题</el-button>
+            </div>
+          </div>
+
+          <div v-if="hwForm.objective_questions?.length" class="objective-question-list">
+            <div
+              v-for="(question, questionIndex) in hwForm.objective_questions"
+              :key="questionIndex"
+              class="objective-question-item"
+            >
+              <div class="objective-question-item__top">
+                <span>第 {{ questionIndex + 1 }} 题</span>
+                <el-button link type="danger" icon="Delete" @click="removeObjectiveQuestion(questionIndex)">删除</el-button>
+              </div>
+              <el-row :gutter="12">
+                <el-col :span="10">
+                  <el-select v-model="question.question_type" style="width: 100%" @change="onQuestionTypeChange(question)">
+                    <el-option
+                      v-for="typeOption in objectiveQuestionTypeOptions"
+                      :key="typeOption.value"
+                      :label="typeOption.label"
+                      :value="typeOption.value"
+                    />
+                  </el-select>
+                </el-col>
+                <el-col :span="14">
+                  <el-input-number v-model="question.score" :min="0.5" :step="0.5" :precision="2" style="width: 100%" />
+                </el-col>
+              </el-row>
+
+              <el-input
+                v-model="question.stem"
+                type="textarea"
+                :rows="2"
+                maxlength="300"
+                show-word-limit
+                placeholder="请输入题干"
+              />
+
+              <div v-if="question.question_type === 'single_choice'" class="choice-option-list">
+                <div v-for="(option, optionIndex) in question.options" :key="optionIndex" class="choice-option-item">
+                  <el-input v-model="question.options[optionIndex]" :placeholder="`${questionOptionLabel(optionIndex)} 选项内容`" />
+                  <el-button
+                    v-if="question.options.length > 2"
+                    link
+                    type="danger"
+                    icon="Delete"
+                    @click="removeQuestionOption(question, optionIndex)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+                <el-button size="small" plain @click="addQuestionOption(question)">新增选项</el-button>
+                <el-select v-model="question.answer" placeholder="请选择正确答案" style="width: 100%; margin-top: 8px">
+                  <el-option
+                    v-for="(_, optionIndex) in question.options"
+                    :key="optionIndex"
+                    :label="questionOptionLabel(optionIndex)"
+                    :value="questionOptionLabel(optionIndex)"
+                  />
+                </el-select>
+              </div>
+
+              <el-input
+                v-else-if="question.question_type === 'fill_blank'"
+                v-model="question.answer"
+                placeholder="标准答案（多个答案使用 | 分隔）"
+              />
+
+              <el-radio-group v-else v-model="question.answer">
+                <el-radio-button label="T">对</el-radio-button>
+                <el-radio-button label="F">错</el-radio-button>
+              </el-radio-group>
+            </div>
+          </div>
+          <el-empty v-else description="未配置客观题，保持为空则仅支持主观题批改" :image-size="72" />
+        </div>
       </el-form>
       <template #footer>
         <el-button type="primary" @click="submitHwForm">确定</el-button>
@@ -158,7 +250,7 @@
 
           <el-empty v-if="!subLoading && !subList.length" description="暂时还没有学生提交作业" />
 
-          <el-scrollbar v-else height="640px">
+          <el-scrollbar v-else height="460px">
             <div
               v-for="item in subList"
               :key="item.id"
@@ -180,6 +272,35 @@
               <div class="submission-card__meta">当前得分：{{ item.score ?? '—' }}</div>
             </div>
           </el-scrollbar>
+
+          <div v-if="hasObjectiveQuestions" class="objective-stats">
+            <div class="objective-stats__header">
+              <span>客观题错因统计</span>
+              <el-button link type="primary" icon="Refresh" @click="fetchObjectiveStats">更新</el-button>
+            </div>
+            <el-skeleton v-if="objectiveStatsLoading" :rows="3" animated />
+            <template v-else>
+              <el-empty v-if="!objectiveStats.length" description="暂未形成统计数据" :image-size="56" />
+              <div v-else class="objective-stats__list">
+                <div v-for="item in objectiveStats" :key="item.question_no" class="objective-stats__item">
+                  <span>第{{ item.question_no }}题</span>
+                  <el-tag :type="item.accuracy_rate != null && item.accuracy_rate < 60 ? 'danger' : 'success'" effect="light">
+                    {{ item.accuracy_rate != null ? `${item.accuracy_rate}%` : "暂无数据" }}
+                  </el-tag>
+                </div>
+              </div>
+              <div v-if="objectiveWarnings.length" class="objective-warning-list">
+                <el-alert
+                  v-for="warning in objectiveWarnings"
+                  :key="warning"
+                  :title="warning"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                />
+              </div>
+            </template>
+          </div>
         </div>
 
         <div class="review-main" v-loading="subLoading">
@@ -278,6 +399,36 @@
                     </div>
                   </template>
 
+                  <div v-if="hasObjectiveQuestions" class="ocr-panel">
+                    <div class="annotation-header">
+                      <div>
+                        <div class="section-title">OCR 客观题批改</div>
+                        <div class="section-subtitle">可上传答题卡图片，也可直接使用学生已提交内容。</div>
+                      </div>
+                      <el-button type="primary" :loading="ocrLoading" @click="runOcrGrading">智能批改</el-button>
+                    </div>
+                    <el-upload
+                      ref="ocrUploadRef"
+                      :auto-upload="false"
+                      :limit="1"
+                      :on-change="handleOcrFileChange"
+                      :on-remove="handleOcrFileRemove"
+                    >
+                      <el-button plain>选择答题图片（可选）</el-button>
+                      <template #tip>
+                        <div class="el-upload__tip">不上传图片时，系统会优先识别学生附件，其次解析学生文本提交。</div>
+                      </template>
+                    </el-upload>
+                    <el-descriptions :column="2" border class="compact-descriptions ocr-summary">
+                      <el-descriptions-item label="客观题得分">
+                        {{ currentSubmission.objective_score ?? "—" }} / {{ currentHomework?.objective_total_score || 0 }}
+                      </el-descriptions-item>
+                      <el-descriptions-item label="客观题正确率">
+                        {{ currentSubmission.objective_grading?.accuracy != null ? `${currentSubmission.objective_grading.accuracy}%` : "—" }}
+                      </el-descriptions-item>
+                    </el-descriptions>
+                  </div>
+
                   <el-form label-width="82px">
                     <el-form-item label="得分">
                       <el-input-number
@@ -325,6 +476,33 @@
                   </div>
                   <el-empty v-else description="还没有分点批注，可点击右上角新增。" :image-size="72" />
 
+                  <div v-if="hasObjectiveQuestions" class="objective-detail">
+                    <div class="annotation-header">
+                      <div>
+                        <div class="section-title">客观题逐题结果</div>
+                        <div class="section-subtitle">OCR 批改后会展示每道题的对错和得分。</div>
+                      </div>
+                    </div>
+                    <el-empty v-if="!currentObjectiveDetails.length" description="尚未执行客观题OCR批改" :image-size="72" />
+                    <div v-else class="objective-detail__list">
+                      <div v-for="item in currentObjectiveDetails" :key="item.question_no" class="objective-detail__item">
+                        <div class="objective-detail__title">
+                          <span>第{{ item.question_no }}题（{{ getQuestionTypeLabel(item.question_type) }}）</span>
+                          <el-tag :type="item.is_correct ? 'success' : 'danger'" effect="light">
+                            {{ item.is_correct ? "正确" : "错误" }}
+                          </el-tag>
+                        </div>
+                        <div class="objective-detail__meta">
+                          标准答案：{{ item.question_type === "judge" ? getJudgeLabel(item.standard_answer) : item.standard_answer || "—" }}
+                        </div>
+                        <div class="objective-detail__meta">
+                          学生答案：{{ item.question_type === "judge" ? getJudgeLabel(item.student_answer) : item.student_answer || "未识别" }}
+                        </div>
+                        <div class="objective-detail__meta">得分：{{ item.earned_score }} / {{ item.score }}</div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div class="review-actions">
                     <el-button type="primary" :loading="saveLoading" @click="saveReview">保存批改</el-button>
                     <el-button @click="resetReviewToCurrent">恢复当前内容</el-button>
@@ -343,10 +521,12 @@
 import {
   addHomework,
   delHomework,
+  getHomeworkObjectiveStats,
   getSubmissionList,
   gradeHomework,
   listHomework,
   listMyTask,
+  ocrGradeHomework,
   publishHomeworkResult,
   updateHomework
 } from "@/api/teaching/teacher";
@@ -382,9 +562,52 @@ const reviewForm = reactive({
   reviewAnnotations: [],
   isExcellent: false
 });
+const ocrLoading = ref(false);
+const ocrUploadRef = ref(null);
+const ocrImageFile = ref(null);
+const objectiveStatsLoading = ref(false);
+const objectiveStats = ref([]);
+const objectiveWarnings = ref([]);
+
+const objectiveQuestionTypeOptions = [
+  { label: "选择题", value: "single_choice" },
+  { label: "填空题", value: "fill_blank" },
+  { label: "判断题", value: "judge" }
+];
+
+const questionTypeLabelMap = {
+  single_choice: "选择题",
+  fill_blank: "填空题",
+  judge: "判断题"
+};
+
+const questionTypeAliasMap = {
+  single_choice: "single_choice",
+  choice: "single_choice",
+  single: "single_choice",
+  select: "single_choice",
+  fill_blank: "fill_blank",
+  fill: "fill_blank",
+  blank: "fill_blank",
+  judge: "judge",
+  true_false: "judge",
+  tf: "judge",
+  "1": "single_choice",
+  "2": "fill_blank",
+  "3": "judge"
+};
 
 const currentSubmission = computed(() => {
   return subList.value.find((item) => item.id === selectedSubmissionId.value) || null;
+});
+
+const hasObjectiveQuestions = computed(() => {
+  return parseObjectiveQuestions(currentHomework.value?.objective_questions).length > 0;
+});
+
+const currentObjectiveDetails = computed(() => {
+  const details = currentSubmission.value?.objective_grading?.details;
+  return Array.isArray(details) ? details : [];
 });
 
 function createEmptyAnnotation() {
@@ -401,6 +624,178 @@ function normalizeAnnotations(list) {
   }));
 }
 
+function parseObjectiveQuestions(raw) {
+  if (Array.isArray(raw)) {
+    return raw;
+  }
+  if (!raw || typeof raw !== "string") {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function normalizeHomeworkRow(row) {
+  if (!row || typeof row !== "object") {
+    return row;
+  }
+  return {
+    ...row,
+    objective_questions: parseObjectiveQuestions(row.objective_questions)
+  };
+}
+
+function normalizeQuestionType(value) {
+  const token = String(value || "").trim().toLowerCase().replace(/-/g, "_").replace(/\s+/g, "_");
+  return questionTypeAliasMap[token] || "single_choice";
+}
+
+function createEmptyObjectiveQuestion(type = "single_choice") {
+  const normalizedType = normalizeQuestionType(type);
+  return {
+    question_type: normalizedType,
+    stem: "",
+    options: normalizedType === "single_choice" ? ["", ""] : [],
+    answer: normalizedType === "judge" ? "T" : "",
+    score: 1
+  };
+}
+
+function normalizeObjectiveQuestions(list) {
+  return parseObjectiveQuestions(list).map((item) => {
+    const questionType = normalizeQuestionType(item?.question_type || item?.type);
+    const options = questionType === "single_choice"
+      ? (Array.isArray(item?.options) ? item.options.map((option) => String(option || "")) : ["", ""])
+      : [];
+    const safeOptions = options.length >= 2 ? options : ["", ""];
+    return {
+      question_type: questionType,
+      stem: item?.stem || "",
+      options: safeOptions,
+      answer: item?.answer || (questionType === "judge" ? "T" : ""),
+      score: Number(item?.score || 1)
+    };
+  });
+}
+
+function addObjectiveQuestion(type = "single_choice") {
+  hwForm.value.objective_questions.push(createEmptyObjectiveQuestion(type));
+}
+
+function removeObjectiveQuestion(index) {
+  hwForm.value.objective_questions.splice(index, 1);
+}
+
+function onQuestionTypeChange(question) {
+  question.question_type = normalizeQuestionType(question.question_type);
+  if (question.question_type === "single_choice") {
+    question.options = Array.isArray(question.options) && question.options.length >= 2 ? question.options : ["", ""];
+    question.answer = "";
+    return;
+  }
+  question.options = [];
+  question.answer = question.question_type === "judge" ? "T" : "";
+}
+
+function addQuestionOption(question) {
+  if (!Array.isArray(question.options)) {
+    question.options = ["", ""];
+  }
+  question.options.push("");
+}
+
+function removeQuestionOption(question, index) {
+  if (!Array.isArray(question.options)) {
+    question.options = ["", ""];
+    return;
+  }
+  question.options.splice(index, 1);
+  if (question.options.length < 2) {
+    question.options.push("");
+  }
+}
+
+function questionOptionLabel(index) {
+  return String.fromCharCode(65 + index);
+}
+
+function normalizeJudgeAnswer(value) {
+  const token = String(value || "").trim().toUpperCase();
+  if (["T", "TRUE", "1", "是", "对", "正确", "√"].includes(token)) {
+    return "T";
+  }
+  if (["F", "FALSE", "0", "否", "错", "错误", "×"].includes(token)) {
+    return "F";
+  }
+  return "";
+}
+
+function normalizeChoiceAnswer(value) {
+  const token = String(value || "").toUpperCase();
+  const match = token.match(/[A-Z]/);
+  return match ? match[0] : "";
+}
+
+function buildObjectiveQuestionsPayload() {
+  const questions = Array.isArray(hwForm.value.objective_questions) ? hwForm.value.objective_questions : [];
+  const payload = [];
+
+  questions.forEach((item, index) => {
+    const questionNo = index + 1;
+    const questionType = normalizeQuestionType(item?.question_type);
+    const stem = String(item?.stem || "").trim();
+    if (!stem) {
+      throw new Error(`第${questionNo}题题干不能为空`);
+    }
+
+    const score = Number(item?.score);
+    if (!Number.isFinite(score) || score <= 0) {
+      throw new Error(`第${questionNo}题分值必须大于 0`);
+    }
+
+    let answer = "";
+    let options = [];
+    if (questionType === "single_choice") {
+      options = (Array.isArray(item?.options) ? item.options : [])
+        .map((option) => String(option || "").trim())
+        .filter(Boolean);
+      if (options.length < 2) {
+        throw new Error(`第${questionNo}题至少需要 2 个选项`);
+      }
+      answer = normalizeChoiceAnswer(item?.answer);
+      const validAnswers = options.map((_, idx) => questionOptionLabel(idx));
+      if (!answer || !validAnswers.includes(answer)) {
+        throw new Error(`第${questionNo}题答案必须是 ${validAnswers.join(" / ")}`);
+      }
+    } else if (questionType === "judge") {
+      answer = normalizeJudgeAnswer(item?.answer);
+      if (!answer) {
+        throw new Error(`第${questionNo}题判断题答案必须为“对”或“错”`);
+      }
+    } else {
+      answer = String(item?.answer || "").trim();
+      if (!answer) {
+        throw new Error(`第${questionNo}题填空题答案不能为空`);
+      }
+    }
+
+    payload.push({
+      question_no: questionNo,
+      question_type: questionType,
+      stem,
+      options,
+      answer,
+      score: Number(score.toFixed(2))
+    });
+  });
+
+  return payload;
+}
+
 function resetHwForm() {
   hwForm.value = {
     id: undefined,
@@ -408,7 +803,8 @@ function resetHwForm() {
     title: "",
     content: "",
     deadline: undefined,
-    file_url: ""
+    file_url: "",
+    objective_questions: []
   };
   nextTick(() => proxy.resetForm("hwFormRef"));
 }
@@ -473,7 +869,7 @@ function getHwList() {
   hwLoading.value = true;
   listHomework(hwQuery)
     .then((res) => {
-      hwList.value = res.data.data || [];
+      hwList.value = (res.data.data || []).map((row) => normalizeHomeworkRow(row));
       hwTotal.value = res.data.total || 0;
       if (currentHomework.value?.id) {
         currentHomework.value = hwList.value.find((item) => item.id === currentHomework.value.id) || currentHomework.value;
@@ -491,7 +887,10 @@ function handleAdd() {
 }
 
 function handleUpdate(row) {
-  hwForm.value = { ...row };
+  hwForm.value = {
+    ...normalizeHomeworkRow(row),
+    objective_questions: normalizeObjectiveQuestions(row.objective_questions)
+  };
   hwTitle.value = "修改作业";
   hwOpen.value = true;
 }
@@ -501,7 +900,19 @@ function submitHwForm() {
     if (!valid) {
       return;
     }
-    const request = hwForm.value.id ? updateHomework(hwForm.value) : addHomework(hwForm.value);
+    let objectiveQuestions = [];
+    try {
+      objectiveQuestions = buildObjectiveQuestionsPayload();
+    } catch (error) {
+      proxy.$modal.msgWarning(error.message || "客观题配置不完整");
+      return;
+    }
+
+    const payload = {
+      ...hwForm.value,
+      objective_questions: objectiveQuestions
+    };
+    const request = payload.id ? updateHomework(payload) : addHomework(payload);
     request.then(() => {
       proxy.$modal.msgSuccess(hwForm.value.id ? "修改成功" : "发布成功");
       hwOpen.value = false;
@@ -522,9 +933,11 @@ function handleDelete(row) {
 }
 
 function handleGrade(row) {
-  currentHomework.value = row;
+  currentHomework.value = normalizeHomeworkRow(row);
   gradeOpen.value = true;
+  clearOcrUpload();
   refreshSubmissionList();
+  fetchObjectiveStats();
 }
 
 function selectSubmission(row) {
@@ -550,6 +963,81 @@ function refreshSubmissionList() {
     })
     .finally(() => {
       subLoading.value = false;
+    });
+}
+
+function fetchObjectiveStats() {
+  if (!currentHomework.value?.id || !hasObjectiveQuestions.value) {
+    objectiveStats.value = [];
+    objectiveWarnings.value = [];
+    return;
+  }
+
+  objectiveStatsLoading.value = true;
+  getHomeworkObjectiveStats(currentHomework.value.id)
+    .then((res) => {
+      objectiveStats.value = res.data.question_stats || [];
+      objectiveWarnings.value = res.data.warnings || [];
+    })
+    .finally(() => {
+      objectiveStatsLoading.value = false;
+    });
+}
+
+function handleOcrFileChange(file) {
+  ocrImageFile.value = file?.raw || null;
+}
+
+function handleOcrFileRemove() {
+  ocrImageFile.value = null;
+}
+
+function clearOcrUpload() {
+  ocrImageFile.value = null;
+  if (ocrUploadRef.value) {
+    ocrUploadRef.value.clearFiles();
+  }
+}
+
+function runOcrGrading() {
+  if (!currentSubmission.value) {
+    proxy.$modal.msgWarning("请先选择一份学生提交记录");
+    return;
+  }
+  if (!hasObjectiveQuestions.value) {
+    proxy.$modal.msgWarning("当前作业未配置客观题");
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("submissionId", currentSubmission.value.id);
+  if (ocrImageFile.value) {
+    formData.append("image", ocrImageFile.value);
+  }
+
+  ocrLoading.value = true;
+  ocrGradeHomework(formData)
+    .then((res) => {
+      const grading = res.data?.grading || {};
+      const earnedScore = grading.earned_score != null ? Number(grading.earned_score) : null;
+      if (earnedScore != null && !Number.isNaN(earnedScore)) {
+        reviewForm.score = earnedScore;
+      }
+      if (currentSubmission.value) {
+        currentSubmission.value.objective_grading = grading;
+        currentSubmission.value.objective_score = earnedScore;
+        currentSubmission.value.score = earnedScore;
+        currentSubmission.value.status = "1";
+      }
+
+      const accuracy = grading.accuracy != null ? `${grading.accuracy}%` : "—";
+      proxy.$modal.msgSuccess(`OCR批改完成，客观题正确率 ${accuracy}`);
+      clearOcrUpload();
+      refreshSubmissionList();
+      fetchObjectiveStats();
+    })
+    .finally(() => {
+      ocrLoading.value = false;
     });
 }
 
@@ -687,6 +1175,29 @@ function getPreviewType(url) {
 function isFramePreview(url) {
   return ["pdf", "text"].includes(getPreviewType(url));
 }
+
+function getQuestionTypeLabel(type) {
+  return questionTypeLabelMap[type] || "客观题";
+}
+
+function getJudgeLabel(value) {
+  if (String(value || "").toUpperCase() === "T") {
+    return "对";
+  }
+  if (String(value || "").toUpperCase() === "F") {
+    return "错";
+  }
+  return value || "—";
+}
+
+watch(gradeOpen, (open) => {
+  if (open) {
+    return;
+  }
+  clearOcrUpload();
+  objectiveStats.value = [];
+  objectiveWarnings.value = [];
+});
 
 getTaskList();
 </script>
@@ -944,6 +1455,153 @@ getTaskList();
   font-size: 13px;
   font-weight: 600;
   color: #374151;
+}
+
+.text-muted {
+  font-size: 12px;
+  color: #98a2b3;
+}
+
+.objective-config {
+  display: grid;
+  gap: 12px;
+}
+
+.objective-config__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.objective-config__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.objective-question-list {
+  display: grid;
+  gap: 12px;
+}
+
+.objective-question-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #dce6f5;
+  background: #f8fbff;
+}
+
+.objective-question-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.choice-option-list {
+  display: grid;
+  gap: 8px;
+}
+
+.choice-option-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.objective-stats {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #d6e2f3;
+}
+
+.objective-stats__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.objective-stats__list {
+  display: grid;
+  gap: 8px;
+}
+
+.objective-stats__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.objective-warning-list {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.ocr-panel {
+  margin-bottom: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #dce6f5;
+  background: #f8fbff;
+}
+
+.ocr-summary {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.objective-detail {
+  margin-top: 14px;
+}
+
+.objective-detail__list {
+  display: grid;
+  gap: 10px;
+}
+
+.objective-detail__item {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #e5eaf3;
+  background: #fff;
+}
+
+.objective-detail__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.objective-detail__meta {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #4b5563;
 }
 
 .review-actions {

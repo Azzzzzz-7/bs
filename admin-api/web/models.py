@@ -71,6 +71,7 @@ class SystemRole(CoreModel):
 class SystemUser(CoreModel):
     userId = models.CharField(unique=True, max_length=64, default="", verbose_name="用户id", help_text="用户id")
     deptId = models.CharField(max_length=64, default="", verbose_name="部门id", help_text="部门id")
+    major = models.CharField(max_length=64, default="", blank=True, verbose_name="专业", help_text="专业")
     username = models.CharField(max_length=64, default="", verbose_name="用户账号", help_text="用户账号")
     nickName = models.CharField(max_length=64, default="", verbose_name="用户昵称", help_text="用户昵称")
     userType = models.CharField(max_length=4, default="00", verbose_name="用户类型（00系统用户）", help_text="用户类型（00系统用户）")

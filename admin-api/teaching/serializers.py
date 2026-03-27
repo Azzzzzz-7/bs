@@ -1,6 +1,25 @@
 from rest_framework import serializers
 
-from teaching.models import Course, TeachingTask, StudentCourse, Score, TeachingNotice, Homework, HomeworkSubmission, Attendance, TeachingMaterial, CourseAdjustment, TeachingPlan, CourseEvaluation
+from teaching.models import (
+    Course,
+    CourseAdjustment,
+    CourseCategory,
+    CourseEvaluation,
+    Homework,
+    HomeworkSubmission,
+    Score,
+    StudentCourse,
+    TeachingMaterial,
+    TeachingNotice,
+    TeachingPlan,
+    TeachingTask,
+    Attendance,
+)
+from teaching.utils.objective_grading import (
+    extract_answers_from_text,
+    parse_objective_questions_payload,
+    sanitize_questions_for_student,
+)
 from web.models import SystemUser
 from web.serializer import SystemUserSerializer
 
@@ -9,9 +28,27 @@ class CourseSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     dept_name = serializers.CharField(source='dept.deptName', read_only=True)
+    category_name = serializers.SerializerMethodField()
+    category_id = serializers.IntegerField(source='category_ref_id', read_only=True)
 
     class Meta:
         model = Course
+        fields = '__all__'
+
+    def get_category_name(self, obj):
+        if obj.category_ref_id and obj.category_ref:
+            return obj.category_ref.name
+        return obj.category or ""
+
+
+class CourseCategorySerializer(serializers.ModelSerializer):
+    update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
+    create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
+    parent_name = serializers.CharField(source='parent.name', read_only=True, default='')
+    parent_id = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = CourseCategory
         fields = '__all__'
 
 
@@ -58,6 +95,7 @@ class TeachingNoticeSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     publish_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
+    expire_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     dept_name = serializers.CharField(source='target_dept.deptName', read_only=True, default='')
     creator_name = serializers.CharField(source='creator.nickName', read_only=True, default='')
     task_name = serializers.SerializerMethodField(read_only=True)
@@ -83,13 +121,18 @@ class AdminTaskSerializer(TeachingTaskSerializer):
         pass
 
 
-class AdminTeacherSerializer(serializers.ModelSerializer):
+class AdminUserSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
 
     class Meta:
         model = SystemUser
         fields = '__all__'
+
+
+class AdminTeacherSerializer(AdminUserSerializer):
+    class Meta(AdminUserSerializer.Meta):
+        pass
 
 
 class TeacherTaskSerializer(serializers.ModelSerializer):
@@ -141,6 +184,27 @@ class TaskStudentClassInfoSerializer(serializers.ModelSerializer):
         fields = ('id', 'task', 'student', 'student_id', 'student_name', 'username', 'class_name', 'phone', 'email')
 
 
+class NoticeRecipientSerializer(serializers.ModelSerializer):
+    student_id = serializers.CharField(source='student.userId', read_only=True)
+    student_name = serializers.CharField(source='student.nickName', read_only=True)
+    username = serializers.CharField(source='student.username', read_only=True)
+    class_name = serializers.CharField(read_only=True)
+    phone = serializers.CharField(source='student.phone', read_only=True)
+    email = serializers.CharField(source='student.email', read_only=True)
+    read_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
+    is_read = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = StudentCourse
+        fields = (
+            'id', 'task', 'student', 'student_id', 'student_name', 'username',
+            'class_name', 'phone', 'email', 'read_time', 'is_read'
+        )
+
+    def get_is_read(self, obj):
+        return bool(getattr(obj, 'read_time', None))
+
+
 class HomeworkSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
     create_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
@@ -151,6 +215,7 @@ class HomeworkSerializer(serializers.ModelSerializer):
     total_count = serializers.SerializerMethodField()
     graded_count = serializers.SerializerMethodField()
     excellent_count = serializers.SerializerMethodField()
+    objective_question_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Homework
@@ -168,6 +233,13 @@ class HomeworkSerializer(serializers.ModelSerializer):
     def get_excellent_count(self, obj):
         return HomeworkSubmission.objects.filter(homework=obj, is_excellent=True).count()
 
+    def get_objective_question_count(self, obj):
+        try:
+            questions = parse_objective_questions_payload(obj.objective_questions or [])
+        except ValueError:
+            questions = []
+        return len(questions)
+
 
 class HomeworkSubmissionSerializer(serializers.ModelSerializer):
     update_time = serializers.DateTimeField(format='%Y-%m-%d %H:%M:%S', read_only=True)
@@ -182,6 +254,13 @@ class HomeworkSubmissionSerializer(serializers.ModelSerializer):
     homework_file_url = serializers.CharField(source='homework.file_url', read_only=True)
     homework_deadline = serializers.DateTimeField(source='homework.deadline', format='%Y-%m-%d %H:%M:%S', read_only=True)
     result_published = serializers.BooleanField(source='homework.result_published', read_only=True)
+    homework_objective_questions = serializers.JSONField(source='homework.objective_questions', read_only=True)
+    homework_objective_total_score = serializers.DecimalField(
+        source='homework.objective_total_score',
+        max_digits=6,
+        decimal_places=2,
+        read_only=True,
+    )
 
     class Meta:
         model = HomeworkSubmission
@@ -223,6 +302,9 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
     my_review_comment = serializers.SerializerMethodField()
     my_review_annotations = serializers.SerializerMethodField()
     my_review_time = serializers.SerializerMethodField()
+    my_objective_score = serializers.SerializerMethodField()
+    my_objective_grading = serializers.SerializerMethodField()
+    my_objective_answers = serializers.SerializerMethodField()
     excellent_examples = serializers.SerializerMethodField()
 
     class Meta(HomeworkSerializer.Meta):
@@ -244,11 +326,9 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
         sub = self._get_submission(obj)
         if not sub:
             return "0"
-        if sub.status != "1":
-            return "2"
-        if not obj.result_published:
-            return "3"
-        return "1"
+        if sub.status == "1" and obj.result_published:
+            return "1"
+        return "2"
 
     def get_my_score(self, obj):
         sub = self._get_submission(obj)
@@ -292,6 +372,35 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
             return None
         return sub.review_time.strftime('%Y-%m-%d %H:%M:%S')
 
+    def get_my_objective_score(self, obj):
+        sub = self._get_submission(obj)
+        if not sub or sub.status != "1" or not obj.result_published:
+            return None
+        return str(sub.objective_score) if sub.objective_score is not None else None
+
+    def get_my_objective_grading(self, obj):
+        sub = self._get_submission(obj)
+        if not sub or sub.status != "1" or not obj.result_published:
+            return {}
+        return sub.objective_grading or {}
+
+    def get_my_objective_answers(self, obj):
+        sub = self._get_submission(obj)
+        if not sub:
+            return {}
+
+        objective_answers = sub.objective_answers if isinstance(sub.objective_answers, dict) else {}
+        if not objective_answers and sub.content:
+            objective_answers = extract_answers_from_text(sub.content)
+        if not isinstance(objective_answers, dict):
+            return {}
+
+        return {
+            str(key): str(value).strip()
+            for key, value in objective_answers.items()
+            if str(key).strip() and str(value or "").strip()
+        }
+
     def get_excellent_examples(self, obj):
         if not obj.result_published:
             return []
@@ -312,6 +421,11 @@ class StudentHomeworkListSerializer(HomeworkSerializer):
             }
             for index, item in enumerate(examples)
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["objective_questions"] = sanitize_questions_for_student(data.get("objective_questions") or [])
+        return data
 
 
 class CourseAdjustmentSerializer(serializers.ModelSerializer):

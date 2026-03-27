@@ -114,7 +114,7 @@ export const constantRoutes = [
       },
       {
         path: 'material',
-        component: () => import('@/views/teaching/teacher/material/folderIndex'),
+        component: () => import('@/views/teaching/teacher/material/index'),
         name: 'TeacherMaterial',
         meta: { title: '资料管理', activeMenu: '/teaching/teacher/task' }
       }

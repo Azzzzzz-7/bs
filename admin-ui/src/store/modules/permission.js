@@ -6,6 +6,18 @@ import ParentView from '@/components/ParentView'
 import InnerLink from '@/layout/components/InnerLink'
 
 const modules = import.meta.glob('./../../views/**/*.vue')
+const ADMIN_ONLY_TEACHING_CENTER_PATHS = new Set(['/teacher', '/student-center'])
+const TEACHER_MENU_ICON_MAP = {
+  task: 'list',
+  attendance: 'date',
+  homework: 'edit',
+  score: 'chart',
+  material: 'documentation',
+  adjustment: 'switch',
+  plan: 'clipboard',
+  evaluation: 'rate',
+  notice: 'message'
+}
 
 const usePermissionStore = defineStore(
   'permission',
@@ -34,7 +46,12 @@ const usePermissionStore = defineStore(
       generateRoutes(roles) {
         return new Promise(resolve => {
           getRouters().then(res => {
-            const menuData = stripEmbeddedDashboardRoutes(JSON.parse(JSON.stringify(res.data)))
+            const rawMenuData = JSON.parse(JSON.stringify(res.data))
+            const menuData = stripAdminTeachingCenterRoutes(
+              stripEmbeddedDashboardRoutes(rawMenuData),
+              roles
+            )
+            normalizeTeacherMenuIcons(menuData)
             const sdata = JSON.parse(JSON.stringify(menuData))
             const rdata = JSON.parse(JSON.stringify(menuData))
             const defaultData = JSON.parse(JSON.stringify(menuData))
@@ -53,6 +70,66 @@ const usePermissionStore = defineStore(
       }
     }
   })
+
+function shouldHideTeachingCentersForAdmin(roles = []) {
+  return roles.includes('admin') ||
+    roles.includes('superAdmin') ||
+    auth.hasPermi('teaching:admin:dashboard') ||
+    auth.hasPermi('teaching:admin:teacher:list') ||
+    auth.hasPermi('teaching:admin:student:list') ||
+    auth.hasPermi('teaching:admin:course:list') ||
+    auth.hasPermi('teaching:admin:task:list') ||
+    auth.hasPermi('teaching:admin:notice:list')
+}
+
+function normalizeTeacherMenuIcons(routes = []) {
+  routes.forEach(route => {
+    const normalizedPath = route.path?.startsWith('/') ? route.path : `/${route.path || ''}`
+    const isTeacherCenter = normalizedPath === '/teacher'
+
+    if (isTeacherCenter && Array.isArray(route.children)) {
+      route.children.forEach(child => {
+        const icon = TEACHER_MENU_ICON_MAP[child.path]
+        if (icon) {
+          child.meta = child.meta || {}
+          child.meta.icon = icon
+        }
+      })
+    }
+
+    if (Array.isArray(route.children) && route.children.length) {
+      normalizeTeacherMenuIcons(route.children)
+    }
+  })
+}
+
+function stripAdminTeachingCenterRoutes(routes, roles = [], parentRoute = null) {
+  if (!shouldHideTeachingCentersForAdmin(roles)) {
+    return routes
+  }
+
+  return routes.reduce((result, route) => {
+    const normalizedPath = route.path?.startsWith('/') ? route.path : `/${route.path || ''}`
+    const isTopLevelTeachingCenter =
+      ADMIN_ONLY_TEACHING_CENTER_PATHS.has(normalizedPath) &&
+      route.component === 'Layout' &&
+      parentRoute === null
+
+    if (isTopLevelTeachingCenter) {
+      return result
+    }
+
+    if (route.children && route.children.length) {
+      route.children = stripAdminTeachingCenterRoutes(route.children, roles, route)
+      if (!route.children.length) {
+        delete route.children
+      }
+    }
+
+    result.push(route)
+    return result
+  }, [])
+}
 
 function stripEmbeddedDashboardRoutes(routes, parentRoute = null) {
   return routes.reduce((result, route) => {
@@ -151,7 +228,7 @@ export function filterDynamicRoutes(routes) {
 
 export const loadView = (view) => {
   const viewAliasMap = {
-    'teaching/teacher/material/index': 'teaching/teacher/material/folderIndex'
+    'teaching/teacher/material/folderIndex': 'teaching/teacher/material/index'
   }
   const normalizedView = viewAliasMap[view] || view
   let res

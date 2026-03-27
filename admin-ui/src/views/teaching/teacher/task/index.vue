@@ -2,7 +2,13 @@
   <div class="app-container">
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
       <el-form-item label="学期" prop="semester">
-        <el-input v-model="queryParams.semester" placeholder="请输入学期" clearable style="width: 200px" @keyup.enter="handleQuery" />
+        <el-input
+          v-model="queryParams.semester"
+          placeholder="请输入学期"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
@@ -23,28 +29,29 @@
       <el-table-column label="上课时间" align="center" prop="timeSlot" :show-overflow-tooltip="true" />
       <el-table-column label="教室" align="center" prop="location" width="140" />
       <el-table-column label="教学进度" align="center" width="200">
-        <template #default="scope">
-          <div style="display: flex; flex-direction: column; align-items: center;">
+        <template #default="{ row }">
+          <div class="progress-cell">
             <el-progress
-              :percentage="Math.min(scope.row.progress || 0, 100)"
-              :status="scope.row.progress >= 100 ? 'success' : ''"
+              :percentage="Math.min(row.progress || 0, 100)"
+              :status="row.progress >= 100 ? 'success' : ''"
               style="width: 90%"
             />
-            <span style="font-size: 12px; color: #909399; margin-top: 4px;">{{ scope.row.taught_hours }} / {{ scope.row.hours }} 学时</span>
+            <span class="progress-text">{{ row.taught_hours }} / {{ row.hours }} 学时</span>
           </div>
         </template>
       </el-table-column>
       <el-table-column label="选课人数" align="center" prop="student_count" width="90">
-        <template #default="scope">
-          <el-tag type="info">{{ scope.row.student_count }}</el-tag>
+        <template #default="{ row }">
+          <el-tag type="info">{{ row.student_count }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="360">
-        <template #default="scope">
-          <el-button link type="primary" icon="Edit" @click="handleScore(scope.row)">录入成绩</el-button>
-          <el-button link type="primary" icon="Document" @click="handleHomework(scope.row)">作业管理</el-button>
-          <el-button link type="primary" icon="FolderOpened" @click="handleMaterial(scope.row)">资料管理</el-button>
-          <el-button link type="primary" icon="User" @click="handleClassInfo(scope.row)">班级信息</el-button>
+      <el-table-column label="操作" align="center" width="430">
+        <template #default="{ row }">
+          <el-button link type="primary" icon="Edit" @click="handleScore(row)">录入成绩</el-button>
+          <el-button link type="primary" icon="Document" @click="handleHomework(row)">作业管理</el-button>
+          <el-button link type="primary" icon="Bell" @click="handleNotice(row)">发送通知</el-button>
+          <el-button link type="primary" icon="FolderOpened" @click="handleMaterial(row)">资料管理</el-button>
+          <el-button link type="primary" icon="User" @click="handleClassInfo(row)">班级信息</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -58,11 +65,11 @@
     />
 
     <el-dialog :title="classInfo.title" v-model="classInfo.open" width="960px" append-to-body>
-      <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-        <span style="font-size: 14px; color: #606266;">
-          学生人数：<span style="font-weight: 600;">{{ classInfo.total }}</span>
+      <div class="dialog-toolbar">
+        <span class="dialog-toolbar__summary">
+          学生人数：<span class="dialog-toolbar__count">{{ classInfo.total }}</span>
         </span>
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <div class="dialog-toolbar__actions">
           <el-input
             v-model="classInfo.query.keyword"
             placeholder="请输入姓名或学号"
@@ -79,19 +86,19 @@
         <el-table-column type="index" label="序号" width="60" align="center" />
         <el-table-column label="姓名" align="center" prop="student_name" width="140" />
         <el-table-column label="班级" align="center" prop="class_name" width="180">
-          <template #default="scope">
-            <span>{{ scope.row.class_name || '-' }}</span>
+          <template #default="{ row }">
+            <span>{{ row.class_name || "-" }}</span>
           </template>
         </el-table-column>
         <el-table-column label="学号" align="center" prop="username" width="160" />
-        <el-table-column label="手机号码" align="center" prop="phone" width="170">
-          <template #default="scope">
-            <span>{{ scope.row.phone || '-' }}</span>
+        <el-table-column label="手机号" align="center" prop="phone" width="170">
+          <template #default="{ row }">
+            <span>{{ row.phone || "-" }}</span>
           </template>
         </el-table-column>
         <el-table-column label="邮箱" align="center" prop="email" :show-overflow-tooltip="true">
-          <template #default="scope">
-            <span>{{ scope.row.email || '-' }}</span>
+          <template #default="{ row }">
+            <span>{{ row.email || "-" }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -108,10 +115,11 @@
 </template>
 
 <script setup name="TeachingTeacherTask">
-import { listMyTask, getTaskClassInfo } from "@/api/teaching/teacher";
+import { getTaskClassInfo, listMyTask } from "@/api/teaching/teacher";
 
 const router = useRouter();
 const { proxy } = getCurrentInstance();
+
 const dataList = ref([]);
 const loading = ref(true);
 const showSearch = ref(true);
@@ -127,12 +135,12 @@ const classInfo = reactive({
   query: {
     pageNum: 1,
     pageSize: 10,
-    keyword: ""
-  }
+    keyword: "",
+  },
 });
 
 const data = reactive({
-  queryParams: { pageNum: 1, pageSize: 10, semester: undefined }
+  queryParams: { pageNum: 1, pageSize: 10, semester: undefined },
 });
 const { queryParams } = toRefs(data);
 
@@ -164,6 +172,17 @@ function handleScore(row) {
 
 function handleHomework(row) {
   router.push({ path: "/teaching/teacher/homework", query: { taskId: row.id, courseName: row.course_name } });
+}
+
+function handleNotice(row) {
+  router.push({
+    path: "/teaching/teacher/notice",
+    query: {
+      tab: "created",
+      taskId: String(row.id),
+      compose: "1",
+    },
+  });
 }
 
 function handleMaterial(row) {
@@ -208,3 +227,41 @@ function getClassInfoList() {
 
 getList();
 </script>
+
+<style scoped lang="scss">
+.progress-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.progress-text {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.dialog-toolbar {
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dialog-toolbar__summary {
+  font-size: 14px;
+  color: #606266;
+}
+
+.dialog-toolbar__count {
+  font-weight: 600;
+}
+
+.dialog-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>

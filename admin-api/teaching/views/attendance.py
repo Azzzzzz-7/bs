@@ -3,9 +3,11 @@ import json
 import logging
 import random
 import uuid
-from datetime import date, datetime
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 
 from django.core.cache import cache
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.http.response import JsonResponse
 from django_redis import get_redis_connection
@@ -18,6 +20,16 @@ from utils.myResFormat import ResultCode, ResultJson
 from web.models import SystemUser
 from web.paginator import StandardResultsSetPagination
 from web.system.views import permAuth
+
+try:
+    import numpy as np
+except Exception:  # pragma: no cover
+    np = None
+
+try:
+    from sklearn.cluster import KMeans
+except Exception:  # pragma: no cover
+    KMeans = None
 
 logger = logging.getLogger("django")
 
@@ -231,6 +243,536 @@ def build_attendance_stat_payload(qs, total_students):
         "early_leave": {"count": early_count, "ratio": ratio(early_count)},
         "absent": {"count": absent_count, "ratio": ratio(absent_count)},
     }
+
+
+ANALYSIS_DEFAULT_LOOKBACK_DAYS = 120
+ANALYSIS_MIN_LOOKBACK_DAYS = 14
+ANALYSIS_MAX_LOOKBACK_DAYS = 365
+STUDENT_WARNING_DEFAULT_DAYS = 60
+ANALYSIS_WARNING_LIMIT = 12
+
+
+def parse_lookback_days(raw_value, default_days):
+    if raw_value in (None, ""):
+        return default_days
+    try:
+        value = int(raw_value)
+    except Exception:
+        raise ValueError("lookbackDays格式错误")
+    if value < ANALYSIS_MIN_LOOKBACK_DAYS:
+        return ANALYSIS_MIN_LOOKBACK_DAYS
+    if value > ANALYSIS_MAX_LOOKBACK_DAYS:
+        return ANALYSIS_MAX_LOOKBACK_DAYS
+    return value
+
+
+def ratio(count, total):
+    total = int(total or 0)
+    if total <= 0:
+        return 0.0
+    return round(float(count or 0) / total, 4)
+
+
+def calc_streak(statuses, target_set):
+    max_streak = 0
+    current = 0
+    for status in statuses:
+        if status in target_set:
+            current += 1
+            if current > max_streak:
+                max_streak = current
+        else:
+            current = 0
+
+    tail = 0
+    for status in reversed(statuses):
+        if status in target_set:
+            tail += 1
+        else:
+            break
+    return max_streak, tail
+
+
+def build_student_metric_item(student, records):
+    records = sorted(records, key=lambda x: (x.date, x.week, x.id))
+    statuses = [item.status for item in records]
+    total = len(statuses)
+
+    absent_count = sum(1 for s in statuses if s == "4")
+    late_count = sum(1 for s in statuses if s == "2")
+    early_leave_count = sum(1 for s in statuses if s == "3")
+    leave_count = sum(1 for s in statuses if s == "5")
+    risk_count = sum(1 for s in statuses if s in {"2", "3", "4"})
+
+    recent_window = 5 if total >= 5 else total
+    recent_statuses = statuses[-recent_window:] if recent_window > 0 else []
+    history_statuses = statuses[:-recent_window] if recent_window > 0 else statuses
+
+    recent_risk_count = sum(1 for s in recent_statuses if s in {"2", "3", "4"})
+    history_risk_count = sum(1 for s in history_statuses if s in {"2", "3", "4"})
+
+    recent_risk_rate = ratio(recent_risk_count, recent_window)
+    history_risk_rate = ratio(history_risk_count, len(history_statuses))
+
+    max_absent_streak, current_absent_streak = calc_streak(statuses, {"4"})
+    max_late_streak, current_late_streak = calc_streak(statuses, {"2"})
+    _, current_issue_streak = calc_streak(statuses, {"2", "3", "4"})
+
+    absent_rate = ratio(absent_count, total)
+    late_rate = ratio(late_count, total)
+    leave_rate = ratio(leave_count, total)
+
+    trend_delta = max(0.0, recent_risk_rate - history_risk_rate)
+    base_score = absent_rate * 60 + late_rate * 25 + recent_risk_rate * 15
+    streak_bonus = min(current_absent_streak, 5) * 0.08 + min(current_issue_streak, 5) * 0.04
+    trend_bonus = trend_delta * 0.25
+    risk_score = min(100.0, round((base_score + streak_bonus + trend_bonus) * 100, 1))
+
+    return {
+        "studentId": student.userId,
+        "studentName": student.nickName,
+        "username": student.username,
+        "total_records": total,
+        "absent_count": absent_count,
+        "late_count": late_count,
+        "early_leave_count": early_leave_count,
+        "leave_count": leave_count,
+        "risk_count": risk_count,
+        "absent_rate": absent_rate,
+        "late_rate": late_rate,
+        "leave_rate": leave_rate,
+        "recent_risk_rate": recent_risk_rate,
+        "history_risk_rate": history_risk_rate,
+        "trend_delta": trend_delta,
+        "max_absent_streak": max_absent_streak,
+        "current_absent_streak": current_absent_streak,
+        "max_late_streak": max_late_streak,
+        "current_late_streak": current_late_streak,
+        "current_issue_streak": current_issue_streak,
+        "latest_status": statuses[-1] if statuses else "",
+        "last_date": str(records[-1].date) if records else "",
+        "risk_score": risk_score,
+        "cluster_label": -1,
+        "cluster_name": "数据不足",
+    }
+
+
+def build_cluster_name_map(cluster_count):
+    if cluster_count <= 1:
+        return ["稳定群体"]
+    if cluster_count == 2:
+        return ["高风险群体", "稳定群体"]
+    return ["高风险群体", "关注群体", "稳定群体"]
+
+
+def apply_cluster_for_metrics(metric_rows):
+    valid_rows = [item for item in metric_rows if item.get("total_records", 0) > 0]
+    if len(valid_rows) < 2 or np is None or KMeans is None:
+        for row in metric_rows:
+            score = row.get("risk_score", 0)
+            if score >= 70:
+                row["cluster_name"] = "高风险群体"
+            elif score >= 45:
+                row["cluster_name"] = "关注群体"
+            else:
+                row["cluster_name"] = "稳定群体"
+        return build_cluster_summary(metric_rows)
+
+    matrix = np.array(
+        [
+            [
+                row["absent_rate"],
+                row["late_rate"],
+                row["leave_rate"],
+                row["recent_risk_rate"],
+                min(row["current_absent_streak"], 5) / 5,
+                min(row["current_issue_streak"], 5) / 5,
+            ]
+            for row in valid_rows
+        ],
+        dtype=float,
+    )
+
+    n_clusters = min(3, len(valid_rows))
+    try:
+        model = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
+        labels = model.fit_predict(matrix)
+        centers = model.cluster_centers_
+    except Exception as exc:
+        logger.error("attendance cluster failed: %s", exc)
+        for row in metric_rows:
+            score = row.get("risk_score", 0)
+            if score >= 70:
+                row["cluster_name"] = "高风险群体"
+            elif score >= 45:
+                row["cluster_name"] = "关注群体"
+            else:
+                row["cluster_name"] = "稳定群体"
+        return build_cluster_summary(metric_rows)
+
+    risk_values = []
+    for idx, center in enumerate(centers):
+        risk_value = (
+            float(center[0]) * 0.55
+            + float(center[1]) * 0.22
+            + float(center[3]) * 0.18
+            + float(center[4]) * 0.05
+            + float(center[5]) * 0.05
+        )
+        risk_values.append((idx, risk_value))
+    sorted_by_risk = sorted(risk_values, key=lambda x: x[1], reverse=True)
+
+    rank_map = {label: rank for rank, (label, _) in enumerate(sorted_by_risk)}
+    name_list = build_cluster_name_map(n_clusters)
+
+    for row, label in zip(valid_rows, labels):
+        label_int = int(label)
+        rank = rank_map.get(label_int, len(name_list) - 1)
+        name_index = rank if rank < len(name_list) else len(name_list) - 1
+        row["cluster_label"] = label_int
+        row["cluster_name"] = name_list[name_index]
+
+    for row in metric_rows:
+        if row.get("total_records", 0) <= 0:
+            row["cluster_label"] = -1
+            row["cluster_name"] = "数据不足"
+
+    return build_cluster_summary(metric_rows)
+
+
+def build_cluster_summary(metric_rows):
+    group_map = defaultdict(list)
+    for row in metric_rows:
+        group_map[row.get("cluster_name") or "未分组"].append(row)
+
+    cluster_summary = []
+    order = ["高风险群体", "关注群体", "稳定群体", "数据不足", "未分组"]
+    for group_name in order:
+        rows = group_map.get(group_name, [])
+        if not rows:
+            continue
+        cluster_summary.append({
+            "cluster_name": group_name,
+            "student_count": len(rows),
+            "avg_risk_score": round(sum(item.get("risk_score", 0) for item in rows) / len(rows), 1),
+            "avg_absent_rate": round(sum(item.get("absent_rate", 0) for item in rows) / len(rows) * 100, 1),
+            "avg_late_rate": round(sum(item.get("late_rate", 0) for item in rows) / len(rows) * 100, 1),
+        })
+    return cluster_summary
+
+
+def build_student_anomaly_patterns(metric_rows):
+    patterns = []
+    dedup_keys = set()
+
+    def push_pattern(key, level, row, message, suggestion):
+        if key in dedup_keys:
+            return
+        dedup_keys.add(key)
+        patterns.append({
+            "type": key.split(":")[0],
+            "level": level,
+            "risk_score": row.get("risk_score", 0),
+            "studentId": row.get("studentId"),
+            "studentName": row.get("studentName"),
+            "username": row.get("username"),
+            "message": message,
+            "suggestion": suggestion,
+            "last_date": row.get("last_date", ""),
+        })
+
+    for row in metric_rows:
+        sid = row.get("studentId", "")
+        total = row.get("total_records", 0)
+        if total <= 0:
+            continue
+
+        if row.get("current_absent_streak", 0) >= 3:
+            streak = row["current_absent_streak"]
+            push_pattern(
+                key=f"absent_streak:{sid}:{streak}",
+                level="high",
+                row=row,
+                message=f"学生{row['studentName']}连续{streak}次旷课，建议立即联系并核实原因。",
+                suggestion="建议联系学生并同步辅导员，安排补学与跟踪。",
+            )
+
+        if row.get("late_count", 0) >= 3 and row.get("late_rate", 0) >= 0.3:
+            push_pattern(
+                key=f"late_habit:{sid}",
+                level="medium",
+                row=row,
+                message=f"学生{row['studentName']}存在长期迟到（迟到率{row['late_rate'] * 100:.1f}%）。",
+                suggestion="建议课前提醒并跟进到课时间管理。",
+            )
+
+        if row.get("absent_rate", 0) >= 0.35 and total >= 4:
+            push_pattern(
+                key=f"high_absent_rate:{sid}",
+                level="high",
+                row=row,
+                message=f"学生{row['studentName']}旷课率偏高（{row['absent_rate'] * 100:.1f}%）。",
+                suggestion="建议制定阶段性到课目标并每周复盘。",
+            )
+
+        if row.get("recent_risk_rate", 0) >= 0.6 and row.get("trend_delta", 0) >= 0.2:
+            push_pattern(
+                key=f"deteriorating:{sid}",
+                level="medium",
+                row=row,
+                message=f"学生{row['studentName']}近期考勤波动明显，风险有上升趋势。",
+                suggestion="建议提前进行一次学习状态沟通。",
+            )
+
+    level_order = {"high": 0, "medium": 1, "low": 2}
+    patterns.sort(key=lambda x: (level_order.get(x["level"], 9), -x.get("risk_score", 0)))
+    return patterns[:ANALYSIS_WARNING_LIMIT]
+
+
+def build_collective_absence_patterns(attendance_qs, total_students):
+    total_students = int(total_students or 0)
+    if total_students <= 0:
+        return []
+
+    date_rows = list(
+        attendance_qs.values("date").annotate(
+            absent_count=Count("id", filter=Q(status="4")),
+            late_count=Count("id", filter=Q(status="2")),
+            risk_count=Count("id", filter=Q(status__in=["2", "3", "4"])),
+            recorded_count=Count("id"),
+        ).order_by("-date")
+    )
+    if not date_rows:
+        return []
+
+    absent_ratios = [ratio(item.get("absent_count", 0), total_students) for item in date_rows]
+    avg_absent = sum(absent_ratios) / len(absent_ratios) if absent_ratios else 0
+    variance = (
+        sum((r - avg_absent) * (r - avg_absent) for r in absent_ratios) / len(absent_ratios)
+        if absent_ratios else 0
+    )
+    std_absent = variance ** 0.5
+    threshold = max(0.25, avg_absent + std_absent * 1.1)
+
+    patterns = []
+    for item in date_rows:
+        absent_count = int(item.get("absent_count") or 0)
+        late_count = int(item.get("late_count") or 0)
+        risk_count = int(item.get("risk_count") or 0)
+        absent_ratio = ratio(absent_count, total_students)
+        risk_ratio = ratio(risk_count, total_students)
+
+        if absent_ratio >= threshold and absent_count >= max(2, int(total_students * 0.15)):
+            date_text = str(item.get("date") or "")
+            patterns.append({
+                "type": "date_absence_peak",
+                "level": "high" if absent_ratio >= 0.4 else "medium",
+                "date": date_text,
+                "absent_count": absent_count,
+                "late_count": late_count,
+                "absent_ratio": round(absent_ratio * 100, 1),
+                "message": f"{date_text} 出现集体缺勤，旷课率达到 {absent_ratio * 100:.1f}%。",
+                "suggestion": "建议复盘该节课时间安排与课堂节奏，提前发布到课提醒。",
+            })
+        elif risk_ratio >= 0.55 and risk_count >= max(3, int(total_students * 0.2)):
+            date_text = str(item.get("date") or "")
+            patterns.append({
+                "type": "date_risk_peak",
+                "level": "medium",
+                "date": date_text,
+                "absent_count": absent_count,
+                "late_count": late_count,
+                "absent_ratio": round(absent_ratio * 100, 1),
+                "message": f"{date_text} 考勤异常集中（异常率 {risk_ratio * 100:.1f}%）。",
+                "suggestion": "建议在该时间段前设置系统提醒并做好课堂签到引导。",
+            })
+
+    patterns.sort(
+        key=lambda x: (0 if x.get("level") == "high" else 1, -float(x.get("absent_ratio", 0)))
+    )
+    return patterns[:6]
+
+
+def build_teacher_warning_messages(student_patterns, collective_patterns):
+    warnings = []
+    for item in student_patterns:
+        warnings.append({
+            "level": item.get("level", "medium"),
+            "message": item.get("message", ""),
+            "suggestion": item.get("suggestion", ""),
+            "target": "student",
+            "studentId": item.get("studentId"),
+            "studentName": item.get("studentName"),
+            "risk_score": item.get("risk_score", 0),
+        })
+    for item in collective_patterns:
+        warnings.append({
+            "level": item.get("level", "medium"),
+            "message": item.get("message", ""),
+            "suggestion": item.get("suggestion", ""),
+            "target": "class",
+            "date": item.get("date", ""),
+            "risk_score": item.get("absent_ratio", 0),
+        })
+
+    level_order = {"high": 0, "medium": 1, "low": 2}
+    warnings.sort(key=lambda x: (level_order.get(x.get("level"), 9), -float(x.get("risk_score", 0))))
+    return warnings[:ANALYSIS_WARNING_LIMIT]
+
+
+def build_task_risk_forecast(task_qs, lookback_start=None, filter_date=None, filter_week=None):
+    forecast_rows = []
+    tasks = list(task_qs.select_related("course"))
+
+    for task in tasks:
+        total_students = StudentCourse.objects.filter(task=task).values("student_id").distinct().count()
+        if total_students <= 0:
+            continue
+
+        qs = Attendance.objects.filter(task=task)
+        if filter_date is not None:
+            qs = qs.filter(date=filter_date)
+        if filter_week is not None:
+            qs = qs.filter(week=filter_week)
+        if filter_date is None and filter_week is None and lookback_start:
+            qs = qs.filter(date__gte=lookback_start)
+
+        day_rows = list(
+            qs.values("date").annotate(
+                absent_count=Count("id", filter=Q(status="4")),
+                late_count=Count("id", filter=Q(status="2")),
+                leave_count=Count("id", filter=Q(status="5")),
+            ).order_by("-date")
+        )
+
+        if not day_rows:
+            forecast_rows.append({
+                "task_id": task.id,
+                "course_name": task.course.name,
+                "semester": task.semester,
+                "risk_score": 18.0,
+                "risk_level": "low",
+                "reason": "近期考勤数据不足",
+                "suggestion": "建议先保持常规签到并积累数据。",
+            })
+            continue
+
+        recent_rows = day_rows[:4]
+        prev_rows = day_rows[4:8]
+
+        def avg_ratio(rows, key):
+            if not rows:
+                return 0.0
+            return sum(ratio(item.get(key, 0), total_students) for item in rows) / len(rows)
+
+        recent_absent = avg_ratio(recent_rows, "absent_count")
+        recent_late = avg_ratio(recent_rows, "late_count")
+        recent_leave = avg_ratio(recent_rows, "leave_count")
+        prev_absent = avg_ratio(prev_rows, "absent_count")
+        prev_late = avg_ratio(prev_rows, "late_count")
+
+        trend = max(0.0, recent_absent - prev_absent) * 0.8 + max(0.0, recent_late - prev_late) * 0.4
+
+        day_absent_ratios = [ratio(item.get("absent_count", 0), total_students) for item in day_rows[:8]]
+        avg_absent = sum(day_absent_ratios) / len(day_absent_ratios) if day_absent_ratios else 0.0
+        variance = (
+            sum((item - avg_absent) * (item - avg_absent) for item in day_absent_ratios) / len(day_absent_ratios)
+            if day_absent_ratios else 0.0
+        )
+        volatility = variance ** 0.5
+
+        score = (
+            recent_absent * 0.60
+            + recent_late * 0.25
+            + recent_leave * 0.10
+            + trend * 0.25
+            + volatility * 0.10
+        ) * 100
+        risk_score = round(min(100.0, score), 1)
+
+        if risk_score >= 65:
+            risk_level = "high"
+            suggestion = "建议提前发布考勤提醒并针对高风险学生进行点对点跟进。"
+        elif risk_score >= 40:
+            risk_level = "medium"
+            suggestion = "建议加强课前签到提醒，关注近两周考勤变化。"
+        else:
+            risk_level = "low"
+            suggestion = "风险总体可控，保持当前考勤管理节奏即可。"
+
+        reason_parts = []
+        if recent_absent >= 0.2:
+            reason_parts.append(f"近期旷课率 {recent_absent * 100:.1f}% 偏高")
+        if recent_late >= 0.2:
+            reason_parts.append(f"近期迟到率 {recent_late * 100:.1f}% 偏高")
+        if trend >= 0.08:
+            reason_parts.append("缺勤与迟到风险有上升趋势")
+        if volatility >= 0.12:
+            reason_parts.append("考勤波动较大")
+        if not reason_parts:
+            reason_parts.append("近期考勤整体稳定")
+
+        forecast_rows.append({
+            "task_id": task.id,
+            "course_name": task.course.name,
+            "semester": task.semester,
+            "risk_score": risk_score,
+            "risk_level": risk_level,
+            "reason": "；".join(reason_parts),
+            "suggestion": suggestion,
+        })
+
+    forecast_rows.sort(key=lambda x: -float(x.get("risk_score", 0)))
+    return forecast_rows[:6]
+
+
+def build_student_prewarnings_for_task(task, metric_rows):
+    warnings = []
+    for row in metric_rows:
+        total = int(row.get("total_records") or 0)
+        if total <= 0:
+            continue
+
+        level = ""
+        message = ""
+        suggestion = ""
+
+        if row.get("current_absent_streak", 0) >= 2:
+            level = "high" if row.get("current_absent_streak", 0) >= 3 else "medium"
+            streak = row.get("current_absent_streak", 0)
+            message = f"你在《{task.course.name}》已连续 {streak} 次旷课，请尽快调整。"
+            suggestion = "建议立即与老师沟通缺勤原因并补齐学习内容。"
+        elif row.get("late_count", 0) >= 3 and row.get("late_rate", 0) >= 0.3:
+            level = "medium"
+            message = f"你在《{task.course.name}》迟到率为 {row['late_rate'] * 100:.1f}%，存在考勤风险。"
+            suggestion = "建议提前到课并预留通勤时间，避免连续迟到。"
+        elif row.get("recent_risk_rate", 0) >= 0.5 and row.get("trend_delta", 0) >= 0.15:
+            level = "medium"
+            message = f"你在《{task.course.name}》最近考勤波动较大，系统已提前预警。"
+            suggestion = "建议本周保持全勤，尽快恢复稳定状态。"
+        elif row.get("risk_score", 0) >= 35:
+            level = "low"
+            message = f"你在《{task.course.name}》有轻微考勤风险，请注意按时到课。"
+            suggestion = "建议关注上课时间，避免风险升级。"
+
+        if not message:
+            continue
+
+        warnings.append({
+            "task_id": task.id,
+            "course_name": task.course.name,
+            "semester": task.semester,
+            "level": level or "low",
+            "risk_score": row.get("risk_score", 0),
+            "message": message,
+            "suggestion": suggestion,
+            "last_date": row.get("last_date", ""),
+            "student_first": True,
+        })
+
+    level_order = {"high": 0, "medium": 1, "low": 2}
+    warnings.sort(key=lambda x: (level_order.get(x.get("level"), 9), -float(x.get("risk_score", 0))))
+    return warnings[:5]
 
 
 class TeacherSignTaskView(APIView):
@@ -632,6 +1174,208 @@ class AttendanceStatsView(APIView):
             "week": week_int if week_int is not None else "",
             "date": str(date_obj) if date_obj is not None else "",
         })
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=payload).result)
+
+
+class AttendanceAnomalyAnalysisView(APIView):
+
+    @permAuth("teaching:teacher:attendance:list")
+    def get(self, request: Request, *args, **kwargs):
+        user_info = request.headers.user_info
+        user_id = user_info.get("user", {}).get("userId", "")
+
+        task_id = request.GET.get("taskId")
+        if not task_id:
+            return JsonResponse(ResultJson(ret=(500, "缺少taskId", None)).result)
+
+        try:
+            lookback_days = parse_lookback_days(
+                request.GET.get("lookbackDays"),
+                ANALYSIS_DEFAULT_LOOKBACK_DAYS,
+            )
+        except ValueError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
+
+        att_date = request.GET.get("date")
+        week = request.GET.get("week")
+        try:
+            date_obj, week_int = parse_attendance_filters(att_date, week)
+        except ValueError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
+
+        task = TeachingTask.objects.filter(
+            id=task_id,
+            teacher__userId=user_id,
+        ).select_related("course").first()
+        if not task:
+            return JsonResponse(ResultJson(ret=(500, "任务不存在或无权操作", None)).result)
+
+        enrollments = list(StudentCourse.objects.filter(task=task).select_related("student"))
+        total_students = len(enrollments)
+
+        lookback_start = date.today() - timedelta(days=max(1, lookback_days) - 1)
+        attendance_qs = Attendance.objects.filter(task=task).select_related("student")
+        if date_obj is not None:
+            attendance_qs = attendance_qs.filter(date=date_obj)
+        if week_int is not None:
+            attendance_qs = attendance_qs.filter(week=week_int)
+        if date_obj is None and week_int is None:
+            attendance_qs = attendance_qs.filter(date__gte=lookback_start)
+
+        record_map = defaultdict(list)
+        for record in attendance_qs.order_by("student_id", "date", "week", "id"):
+            record_map[record.student_id].append(record)
+
+        metric_rows = []
+        for enrollment in enrollments:
+            metric_rows.append(build_student_metric_item(enrollment.student, record_map.get(enrollment.student_id, [])))
+
+        cluster_summary = apply_cluster_for_metrics(metric_rows)
+        student_patterns = build_student_anomaly_patterns(metric_rows)
+        collective_patterns = build_collective_absence_patterns(attendance_qs, total_students)
+        warnings = build_teacher_warning_messages(student_patterns, collective_patterns)
+
+        high_risk_students = []
+        for row in metric_rows:
+            if row.get("cluster_name") == "高风险群体" or row.get("risk_score", 0) >= 70:
+                high_risk_students.append({
+                    "studentId": row.get("studentId"),
+                    "studentName": row.get("studentName"),
+                    "username": row.get("username"),
+                    "risk_score": row.get("risk_score", 0),
+                    "absent_rate": round(row.get("absent_rate", 0) * 100, 1),
+                    "late_rate": round(row.get("late_rate", 0) * 100, 1),
+                    "current_absent_streak": row.get("current_absent_streak", 0),
+                    "cluster_name": row.get("cluster_name", ""),
+                })
+        high_risk_students.sort(key=lambda x: -float(x.get("risk_score", 0)))
+
+        teacher_tasks = TeachingTask.objects.filter(teacher__userId=user_id)
+        risk_forecast = build_task_risk_forecast(
+            teacher_tasks,
+            lookback_start=lookback_start,
+            filter_date=date_obj,
+            filter_week=week_int,
+        )
+
+        payload = {
+            "task_id": task.id,
+            "course_name": task.course.name,
+            "semester": task.semester,
+            "lookback_days": lookback_days,
+            "week": week_int if week_int is not None else "",
+            "date": str(date_obj) if date_obj is not None else "",
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "overview": {
+                "total_students": total_students,
+                "attendance_records": attendance_qs.count(),
+                "analyzed_students": len([row for row in metric_rows if row.get("total_records", 0) > 0]),
+                "high_risk_students": len(high_risk_students),
+                "warning_count": len(warnings),
+            },
+            "cluster_summary": cluster_summary,
+            "student_patterns": student_patterns,
+            "collective_patterns": collective_patterns,
+            "warnings": warnings,
+            "high_risk_students": high_risk_students[:8],
+            "risk_forecast": risk_forecast,
+            "student_first_strategy": {
+                "enabled": True,
+                "description": "系统会优先向学生端推送考勤风险预警，教师端用于后续干预。",
+            },
+        }
+        return JsonResponse(ResultJson(ResultCode.SUCCESS, data=payload).result)
+
+
+class StudentAttendanceWarningView(APIView):
+
+    @permAuth("teaching:student:attendance:log")
+    def get(self, request: Request, *args, **kwargs):
+        user_info = request.headers.user_info
+        user_id = user_info.get("user", {}).get("userId", "")
+
+        try:
+            lookback_days = parse_lookback_days(
+                request.GET.get("lookbackDays"),
+                STUDENT_WARNING_DEFAULT_DAYS,
+            )
+        except ValueError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
+
+        student = SystemUser.objects.filter(userId=user_id).first()
+        if not student:
+            return JsonResponse(ResultJson(ret=(500, "学生信息不存在", None)).result)
+
+        task_id = request.GET.get("taskId")
+        enrollment_qs = StudentCourse.objects.filter(student=student).select_related("task", "task__course")
+        if task_id:
+            enrollment_qs = enrollment_qs.filter(task_id=task_id)
+            if not enrollment_qs.exists():
+                return JsonResponse(ResultJson(ret=(500, "您未选修该课程", None)).result)
+
+        enrollments = list(enrollment_qs)
+        if not enrollments:
+            payload = {
+                "student_first": True,
+                "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "lookback_days": lookback_days,
+                "overall_level": "low",
+                "summary": {"task_count": 0, "warning_count": 0, "high_count": 0},
+                "warnings": [],
+            }
+            return JsonResponse(ResultJson(ResultCode.SUCCESS, data=payload).result)
+
+        task_ids = [item.task_id for item in enrollments]
+        lookback_start = date.today() - timedelta(days=max(1, lookback_days) - 1)
+
+        attendance_qs = Attendance.objects.filter(
+            student=student,
+            task_id__in=task_ids,
+            date__gte=lookback_start,
+        ).order_by("task_id", "date", "week", "id")
+
+        task_record_map = defaultdict(list)
+        for record in attendance_qs:
+            task_record_map[record.task_id].append(record)
+
+        warnings = []
+        for item in enrollments:
+            metric_row = build_student_metric_item(student, task_record_map.get(item.task_id, []))
+            task_warnings = build_student_prewarnings_for_task(item.task, [metric_row])
+            warnings.extend(task_warnings)
+
+        dedup_map = {}
+        for warning in warnings:
+            key = f"{warning.get('task_id')}|{warning.get('message')}"
+            if key not in dedup_map or float(dedup_map[key].get("risk_score", 0)) < float(warning.get("risk_score", 0)):
+                dedup_map[key] = warning
+        warnings = list(dedup_map.values())
+
+        level_order = {"high": 0, "medium": 1, "low": 2}
+        warnings.sort(key=lambda x: (level_order.get(x.get("level"), 9), -float(x.get("risk_score", 0))))
+
+        high_count = len([item for item in warnings if item.get("level") == "high"])
+        medium_count = len([item for item in warnings if item.get("level") == "medium"])
+        if high_count > 0:
+            overall_level = "high"
+        elif medium_count > 0:
+            overall_level = "medium"
+        else:
+            overall_level = "low"
+
+        payload = {
+            "student_first": True,
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "lookback_days": lookback_days,
+            "overall_level": overall_level,
+            "summary": {
+                "task_count": len(enrollments),
+                "warning_count": len(warnings),
+                "high_count": high_count,
+            },
+            "warnings": warnings[:6],
+            "message": "系统已先于教师提醒向你发送考勤风险预警，请及时调整。",
+        }
         return JsonResponse(ResultJson(ResultCode.SUCCESS, data=payload).result)
 
 

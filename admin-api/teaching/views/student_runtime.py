@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from datetime import datetime
@@ -13,6 +14,12 @@ from teaching.serializers import (
     StudentCourseSerializer,
     StudentHomeworkListSerializer,
     TeachingTaskSerializer,
+)
+from teaching.utils.objective_grading import (
+    extract_answers_from_text,
+    normalize_choice_answer,
+    normalize_homework_questions,
+    normalize_judge_answer,
 )
 from teaching.utils.score_records import ensure_student_score_records
 from utils.myResFormat import ResultCode, ResultJson
@@ -196,6 +203,63 @@ class StudentSubmitHomeworkView(APIView):
         if os.path.isfile(file_path):
             os.remove(file_path)
 
+    @staticmethod
+    def _parse_objective_answers_payload(raw_value):
+        if raw_value in (None, "", {}):
+            return {}
+        if isinstance(raw_value, dict):
+            payload = raw_value
+        elif isinstance(raw_value, str):
+            text = raw_value.strip()
+            if not text:
+                return {}
+            try:
+                payload = json.loads(text)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raise ValueError("objective_answers format is invalid")
+        else:
+            raise ValueError("objective_answers format is invalid")
+
+        if not isinstance(payload, dict):
+            raise ValueError("objective_answers format is invalid")
+
+        return {
+            str(key).strip(): str(value or "").strip()
+            for key, value in payload.items()
+            if str(key).strip()
+        }
+
+    @staticmethod
+    def _normalize_submission_answers(answers, objective_questions):
+        if not isinstance(answers, dict) or not objective_questions:
+            return {}
+
+        question_map = {
+            str(item.get("question_no")): item
+            for item in objective_questions
+            if str(item.get("question_no", "")).strip()
+        }
+
+        normalized = {}
+        for question_no, raw_answer in answers.items():
+            question = question_map.get(str(question_no))
+            if not question:
+                continue
+
+            answer_text = str(raw_answer or "").strip()
+            if not answer_text:
+                continue
+
+            question_type = question.get("question_type")
+            if question_type == "single_choice":
+                answer_text = normalize_choice_answer(answer_text)
+            elif question_type == "judge":
+                answer_text = normalize_judge_answer(answer_text)
+            if answer_text:
+                normalized[str(question_no)] = answer_text
+
+        return normalized
+
     @permAuth("teaching:student:homework:submit")
     def post(self, request: Request, *args, **kwargs):
         user_info = request.headers.user_info
@@ -209,6 +273,7 @@ class StudentSubmitHomeworkView(APIView):
 
         homework_id = request.data.get("homeworkId")
         content = request.data.get("content", "")
+        objective_answers_raw = request.data.get("objective_answers", {})
 
         if not homework_id:
             return JsonResponse(
@@ -236,6 +301,32 @@ class StudentSubmitHomeworkView(APIView):
         if upload_file:
             file_url = self._save_homework_file(upload_file)
 
+        try:
+            objective_questions, _ = normalize_homework_questions(homework.objective_questions or [])
+        except ValueError:
+            objective_questions = []
+
+        try:
+            objective_answers = self._parse_objective_answers_payload(objective_answers_raw)
+        except ValueError as exc:
+            return JsonResponse(ResultJson(ret=(500, str(exc), None)).result)
+
+        if objective_questions and not objective_answers and content:
+            objective_answers = extract_answers_from_text(content or "")
+        objective_answers = self._normalize_submission_answers(objective_answers, objective_questions)
+
+        if objective_questions:
+            missing_questions = [
+                str(question.get("question_no"))
+                for question in objective_questions
+                if not objective_answers.get(str(question.get("question_no")))
+            ]
+            if missing_questions:
+                missing_text = ", ".join(missing_questions)
+                return JsonResponse(
+                    ResultJson(ret=(500, f"Please complete objective answers. Missing question numbers: {missing_text}", None)).result
+                )
+
         HomeworkSubmission.objects.update_or_create(
             homework=homework,
             student=student,
@@ -243,7 +334,12 @@ class StudentSubmitHomeworkView(APIView):
                 "content": content,
                 "file_url": file_url,
                 "score": None,
+                "objective_score": None,
                 "status": "0",
+                "objective_answers": objective_answers,
+                "objective_grading": {},
+                "ocr_text": "",
+                "ocr_time": None,
                 "review_comment": "",
                 "review_annotations": [],
                 "review_time": None,

@@ -61,6 +61,7 @@ DATABASES = {
         'NAME': config.MYSQL_DB,  # 数据库名
         # 【修改点】新增 options 配置，强制使用 INNODB 引擎以解决索引长度问题
         'OPTIONS': {
+            'charset': 'utf8mb4',
             'init_command': "SET default_storage_engine=INNODB",
         }
     }

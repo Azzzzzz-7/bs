@@ -21,6 +21,18 @@ const service = axios.create({
   timeout: 10000
 })
 
+function shouldSilenceHttpStatus(config, status) {
+  if (!status || !config) return false
+  const silent = config.silentHttpStatus
+  if (Array.isArray(silent)) {
+    return silent.includes(status)
+  }
+  if (typeof silent === 'number') {
+    return silent === status
+  }
+  return false
+}
+
 // request拦截器
 service.interceptors.request.use(config => {
 
@@ -109,6 +121,10 @@ service.interceptors.response.use(res => {
   },
   error => {
     console.log('err' + error)
+    const status = error?.response?.status
+    if (shouldSilenceHttpStatus(error?.config, status)) {
+      return Promise.reject(error)
+    }
     let { message } = error;
     if (message == "Network Error") {
       message = "后端接口连接异常";

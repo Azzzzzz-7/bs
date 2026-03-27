@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 from faker import Faker
 
 from config import config
@@ -19,34 +20,34 @@ from web.models import SystemDept, SystemUser, SystemRole, SystemMenu, SystemRol
 fake = Faker("zh_CN")
 
 POSITIVE_COMMENTS = [
-    "老师讲得太好了，受益匪浅",
-    "课程内容非常清晰，老师很认真负责",
-    "讲解生动有趣，推荐这门课",
-    "老师专业水平很高，耐心解答问题",
-    "课程安排合理，收获很大",
-    "非常棒的课程，老师讲得深入浅出",
-    "优秀的教学，内容丰富详细",
+    "鑰佸笀璁插緱澶ソ浜嗭紝鍙楃泭鍖祬",
+    "璇剧▼鍐呭闈炲父娓呮櫚锛岃€佸笀寰堣鐪熻礋璐?,
+    "璁茶В鐢熷姩鏈夎叮锛屾帹鑽愯繖闂ㄨ",
+    "鑰佸笀涓撲笟姘村钩寰堥珮锛岃€愬績瑙ｇ瓟闂",
+    "璇剧▼瀹夋帓鍚堢悊锛屾敹鑾峰緢澶?,
+    "闈炲父妫掔殑璇剧▼锛岃€佸笀璁插緱娣卞叆娴呭嚭",
+    "浼樼鐨勬暀瀛︼紝鍐呭涓板瘜璇︾粏",
 ]
 NEUTRAL_COMMENTS = [
-    "课程还行，中规中矩",
-    "内容一般，有些地方可以改进",
-    "老师讲得还可以，作业有点多",
-    "课程难度适中，整体还行",
-    "教学内容比较常规",
+    "璇剧▼杩樿锛屼腑瑙勪腑鐭?,
+    "鍐呭涓€鑸紝鏈変簺鍦版柟鍙互鏀硅繘",
+    "鑰佸笀璁插緱杩樺彲浠ワ紝浣滀笟鏈夌偣澶?,
+    "璇剧▼闅惧害閫備腑锛屾暣浣撹繕琛?,
+    "鏁欏鍐呭姣旇緝甯歌",
 ]
 NEGATIVE_COMMENTS = [
-    "听不懂，太难了",
-    "课程很无聊，照本宣科",
-    "老师讲得模糊，内容混乱",
-    "太差了，完全是浪费时间",
-    "内容枯燥，让人失望",
+    "鍚笉鎳傦紝澶毦浜?,
+    "璇剧▼寰堟棤鑱婏紝鐓ф湰瀹ｇ",
+    "鑰佸笀璁插緱妯＄硦锛屽唴瀹规贩涔?,
+    "澶樊浜嗭紝瀹屽叏鏄氮璐规椂闂?,
+    "鍐呭鏋嚗锛岃浜哄け鏈?,
 ]
 
 TEACHER_MENUS = [
-    {"name": "教师中心", "type": "M", "path": "teacher", "component": "", "icon": "peoples", "order": 20, "children": [
-        {"name": "我的任务", "type": "C", "path": "task", "component": "teaching/teacher/task/index", "icon": "list", "order": 1,
+    {"name": "鏁欏笀涓績", "type": "M", "path": "teacher", "component": "", "icon": "peoples", "order": 20, "children": [
+        {"name": "鎴戠殑浠诲姟", "type": "C", "path": "task", "component": "teaching/teacher/task/index", "icon": "list", "order": 1,
          "perms": "teaching:teacher:task:list", "btn_perms": ["teaching:teacher:score:edit", "teaching:teacher:dashboard"]},
-        {"name": "考勤管理", "type": "C", "path": "attendance", "component": "teaching/teacher/attendance/index", "icon": "date", "order": 2,
+        {"name": "鑰冨嫟绠＄悊", "type": "C", "path": "attendance", "component": "teaching/teacher/attendance/index", "icon": "date", "order": 2,
          "perms": "teaching:teacher:attendance:list",
          "btn_perms": [
              "teaching:teacher:attendance:start",
@@ -55,19 +56,19 @@ TEACHER_MENUS = [
              "teaching:teacher:attendance:import",
              "teaching:teacher:attendance:export",
          ]},
-        {"name": "作业管理", "type": "C", "path": "homework", "component": "teaching/teacher/homework/index", "icon": "edit", "order": 3,
+        {"name": "浣滀笟绠＄悊", "type": "C", "path": "homework", "component": "teaching/teacher/homework/index", "icon": "edit", "order": 3,
          "perms": "teaching:teacher:homework:list",
          "btn_perms": ["teaching:teacher:homework:add", "teaching:teacher:homework:edit", "teaching:teacher:homework:grade"]},
-        {"name": "成绩管理", "type": "C", "path": "score", "component": "teaching/teacher/scoreManage/index", "icon": "chart", "order": 4,
+        {"name": "鎴愮哗绠＄悊", "type": "C", "path": "score", "component": "teaching/teacher/scoreManage/index", "icon": "chart", "order": 4,
          "perms": "teaching:teacher:score:edit"},
-        {"name": "教学资料", "type": "C", "path": "material", "component": "teaching/teacher/material/index", "icon": "documentation", "order": 5,
+        {"name": "鏁欏璧勬枡", "type": "C", "path": "material", "component": "teaching/teacher/material/index", "icon": "documentation", "order": 5,
          "perms": "teaching:teacher:material:list",
          "btn_perms": ["teaching:teacher:material:add", "teaching:teacher:material:edit", "teaching:teacher:material:remove"]},
-        {"name": "调课管理", "type": "C", "path": "adjustment", "component": "teaching/teacher/task/index", "icon": "swap", "order": 6,
+        {"name": "璋冭绠＄悊", "type": "C", "path": "adjustment", "component": "teaching/teacher/adjustment/index", "icon": "switch", "order": 6,
          "perms": "teaching:teacher:adjustment:list", "btn_perms": ["teaching:teacher:adjustment:add"]},
-        {"name": "教学计划", "type": "C", "path": "plan", "component": "teaching/teacher/task/index", "icon": "clipboard", "order": 7,
+        {"name": "鏁欏璁″垝", "type": "C", "path": "plan", "component": "teaching/teacher/plan/index", "icon": "clipboard", "order": 7,
          "perms": "teaching:teacher:plan:list", "btn_perms": ["teaching:teacher:plan:add"]},
-        {"name": "课程评价", "type": "C", "path": "evaluation", "component": "teaching/teacher/task/index", "icon": "message", "order": 8,
+        {"name": "璇剧▼璇勪环", "type": "C", "path": "evaluation", "component": "teaching/teacher/evaluation/index", "icon": "rate", "order": 8,
          "perms": "teaching:teacher:evaluation:list"},
         {"name": "閫氱煡鍏憡", "type": "C", "path": "notice", "component": "teaching/teacher/notice/index", "icon": "message", "order": 9,
          "perms": "teaching:teacher:notice:list"},
@@ -75,32 +76,43 @@ TEACHER_MENUS = [
 ]
 
 STUDENT_MENUS = [
-    {"name": "学生中心", "type": "M", "path": "student-center", "component": "", "icon": "user", "order": 30, "children": [
-        {"name": "我的课程", "type": "C", "path": "course", "component": "teaching/student/course/index", "icon": "list", "order": 1,
+    {"name": "瀛︾敓涓績", "type": "M", "path": "student-center", "component": "", "icon": "user", "order": 30, "children": [
+        {"name": "鎴戠殑璇剧▼", "type": "C", "path": "course", "component": "teaching/student/course/index", "icon": "list", "order": 1,
          "perms": "teaching:student:course:list", "btn_perms": ["teaching:student:course:select"]},
-        {"name": "选课中心", "type": "C", "path": "available", "component": "teaching/student/available/index", "icon": "shopping", "order": 2,
+        {"name": "閫夎涓績", "type": "C", "path": "available", "component": "teaching/student/available/index", "icon": "shopping", "order": 2,
          "perms": "teaching:student:course:select"},
-        {"name": "考勤记录", "type": "C", "path": "attendance", "component": "teaching/student/attendance/index", "icon": "date", "order": 3,
+        {"name": "鑰冨嫟璁板綍", "type": "C", "path": "attendance", "component": "teaching/student/attendance/index", "icon": "date", "order": 3,
          "perms": "teaching:student:attendance:log",
          "btn_perms": ["teaching:student:attendance:sign", "teaching:student:attendance:qrsign"]},
-        {"name": "我的作业", "type": "C", "path": "homework", "component": "teaching/student/homework/index", "icon": "edit", "order": 4,
+        {"name": "鎴戠殑浣滀笟", "type": "C", "path": "homework", "component": "teaching/student/homework/index", "icon": "edit", "order": 4,
          "perms": "teaching:student:homework:list", "btn_perms": ["teaching:student:homework:submit"]},
-        {"name": "我的成绩", "type": "C", "path": "score", "component": "teaching/student/score/index", "icon": "chart", "order": 5,
+        {"name": "鎴戠殑鎴愮哗", "type": "C", "path": "score", "component": "teaching/student/score/index", "icon": "chart", "order": 5,
          "perms": "teaching:student:score:list"},
-        {"name": "教学资料", "type": "C", "path": "material", "component": "teaching/student/material/index", "icon": "documentation", "order": 6,
+        {"name": "鏁欏璧勬枡", "type": "C", "path": "material", "component": "teaching/student/material/index", "icon": "documentation", "order": 6,
          "perms": "teaching:student:material:list", "btn_perms": ["teaching:student:material:download"]},
-        {"name": "课程评价", "type": "C", "path": "evaluation", "component": "teaching/student/evaluation/index", "icon": "message", "order": 7,
+        {"name": "璇剧▼璇勪环", "type": "C", "path": "evaluation", "component": "teaching/student/evaluation/index", "icon": "message", "order": 7,
          "perms": "teaching:student:evaluation:list", "btn_perms": ["teaching:student:evaluation:add"]},
-        {"name": "通知公告", "type": "C", "path": "notice", "component": "teaching/student/notice/index", "icon": "message", "order": 8,
+        {"name": "閫氱煡鍏憡", "type": "C", "path": "notice", "component": "teaching/student/notice/index", "icon": "message", "order": 8,
          "perms": "teaching:student:notice:list"},
-        {"name": "学生仪表盘", "type": "C", "path": "dashboard", "component": "teaching/student/dashboard/index", "icon": "dashboard", "order": 0,
+        {"name": "瀛︾敓浠〃鐩?, "type": "C", "path": "dashboard", "component": "teaching/student/dashboard/index", "icon": "dashboard", "order": 0,
          "perms": "teaching:student:dashboard", "visible": "1"},
     ]},
 ]
 
-TOTAL_STUDENTS = 50
+STUDENT_USERNAME_PREFIX = "2022000"
+TEACHER_USERNAME_PREFIX = "mock_teacher_"
+COURSE_CODE_PREFIX = "MOCKC"
+TOTAL_STUDENTS = 240
+TOTAL_EXTRA_TEACHERS = 12
 TOTAL_WEEKS = 15
 SEMESTER_START = date(2025, 2, 24)
+MOCK_COLLEGE_MAJOR_CONFIG = [
+    {"deptId": "MOCK_CS", "deptName": "璁＄畻鏈哄闄?, "majors": ["杞欢宸ョ▼", "璁＄畻鏈虹瀛︿笌鎶€鏈?, "浜哄伐鏅鸿兘"]},
+    {"deptId": "MOCK_IE", "deptName": "淇℃伅宸ョ▼瀛﹂櫌", "majors": ["閫氫俊宸ョ▼", "鐢靛瓙淇℃伅宸ョ▼", "鐗╄仈缃戝伐绋?]},
+    {"deptId": "MOCK_ECO", "deptName": "缁忔祹绠＄悊瀛﹂櫌", "majors": ["宸ュ晢绠＄悊", "甯傚満钀ラ攢", "浼氳瀛?]},
+    {"deptId": "MOCK_LANG", "deptName": "澶栧浗璇闄?, "majors": ["鑻辫", "鍟嗗姟鑻辫"]},
+    {"deptId": "MOCK_ART", "deptName": "鑹烘湳璁捐瀛﹂櫌", "majors": ["瑙嗚浼犺揪璁捐", "鏁板瓧濯掍綋鑹烘湳"]},
+]
 
 
 class Command(BaseCommand):
@@ -109,13 +121,16 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         with transaction.atomic():
             self._clean()
-            dept = self._create_dept()
-            teacher = self._create_teacher(dept)
-            student_account = self._create_demo_student(dept)
+            depts = self._create_depts()
+            primary_dept = depts[0]
+            teacher = self._create_teacher(primary_dept)
+            student_account = self._create_demo_student(primary_dept)
             self._create_roles_and_perms(teacher, student_account)
-            course = self._create_course(dept)
+            extra_teachers = self._create_extra_teachers(depts)
+            course = self._create_course(primary_dept)
             task = self._create_task(course, teacher)
-            students = self._create_students(dept)
+            self._create_extra_courses(depts, [teacher] + extra_teachers)
+            students = self._create_students()
             self._enroll(task, students)
             self._enroll_single(task, student_account)
             self._create_attendance(task, students)
@@ -123,9 +138,15 @@ class Command(BaseCommand):
             self._create_demo_score(task, student_account)
             self._create_evaluations(task, students)
         self.stdout.write(self.style.SUCCESS("Mock data created."))
+        self.stdout.write(self.style.SUCCESS(
+            f"宸茬敓鎴愬鐢?{len(students)} 浜猴紝瑕嗙洊瀛﹂櫌 {len(depts)} 涓紝瑕嗙洊涓撲笟 {len({s.major for s in students if s.major})} 涓?
+        ))
+        self.stdout.write(self.style.SUCCESS(
+            f"宸茬敓鎴愭暀甯?{len(extra_teachers) + 1} 浜猴紝璇剧▼ {Course.objects.filter(Q(code='CS3001') | Q(code__startswith=COURSE_CODE_PREFIX)).count()} 闂?
+        ))
         self.stdout.write(self.style.SUCCESS("=" * 40))
-        self.stdout.write(self.style.SUCCESS("教师帐号: teacher01 / 123456"))
-        self.stdout.write(self.style.SUCCESS("学生帐号: student01 / 123456"))
+        self.stdout.write(self.style.SUCCESS("鏁欏笀甯愬彿: teacher01 / 123456"))
+        self.stdout.write(self.style.SUCCESS("瀛︾敓甯愬彿: student01 / 123456"))
         self.stdout.write(self.style.SUCCESS("=" * 40))
 
     def _clean(self):
@@ -133,11 +154,20 @@ class Command(BaseCommand):
         Score.objects.filter(task__semester="2025-1").delete()
         Attendance.objects.filter(task__semester="2025-1").delete()
         StudentCourse.objects.filter(task__semester="2025-1").delete()
-        TeachingTask.objects.filter(semester="2025-1", course__code="CS3001").delete()
-        Course.objects.filter(code="CS3001").delete()
+        TeachingTask.objects.filter(
+            semester="2025-1"
+        ).filter(
+            Q(course__code="CS3001") | Q(course__code__startswith=COURSE_CODE_PREFIX)
+        ).delete()
+        Course.objects.filter(Q(code="CS3001") | Q(code__startswith=COURSE_CODE_PREFIX)).delete()
         demo_user_ids = list(
             SystemUser.objects.filter(
-                username__startswith="2022000", userType="02"
+                username__startswith=STUDENT_USERNAME_PREFIX, userType="02"
+            ).values_list("userId", flat=True)
+        )
+        demo_user_ids.extend(
+            SystemUser.objects.filter(
+                username__startswith=TEACHER_USERNAME_PREFIX, userType="01"
             ).values_list("userId", flat=True)
         )
         demo_user_ids.extend(
@@ -147,43 +177,82 @@ class Command(BaseCommand):
         )
         if demo_user_ids:
             SystemUserRole.objects.filter(userId__in=demo_user_ids).delete()
-        SystemUser.objects.filter(username__startswith="2022000", userType="02").delete()
+        SystemUser.objects.filter(username__startswith=STUDENT_USERNAME_PREFIX, userType="02").delete()
+        SystemUser.objects.filter(username__startswith=TEACHER_USERNAME_PREFIX, userType="01").delete()
         SystemUser.objects.filter(username__in=["teacher01", "student01"]).delete()
         for rk in ["mockTeacher", "mockStudent"]:
             role = SystemRole.objects.filter(roleKey=rk).first()
             if role:
                 SystemRoleMenu.objects.filter(roleId=role.roleId).delete()
         SystemRole.objects.filter(roleKey__in=["mockTeacher", "mockStudent"]).delete()
-        SystemMenu.objects.filter(perms__startswith="teaching:").delete()
-        SystemDept.objects.filter(deptId="MOCK_CS").delete()
-
-    def _create_dept(self) -> SystemDept:
-        dept, _ = SystemDept.objects.get_or_create(
-            deptId="MOCK_CS",
-            defaults={"deptName": "计算机学院", "parentId": "0", "orderNum": 1, "status": "0"},
+        # Do not clear all teaching menus, otherwise admin menus are removed too.
+        legacy_mock_menu_q = (
+            Q(path__in=["teacher", "student-center"]) |
+            Q(perms__startswith="teaching:teacher:") |
+            Q(perms__startswith="teaching:student:")
         )
-        return dept
+        SystemMenu.objects.filter(Q(createBy="init_mock_data") | legacy_mock_menu_q).delete()
+        SystemDept.objects.filter(deptId__startswith="MOCK_").delete()
+
+    def _create_depts(self) -> list[SystemDept]:
+        depts: list[SystemDept] = []
+        for idx, cfg in enumerate(MOCK_COLLEGE_MAJOR_CONFIG, start=1):
+            dept, _ = SystemDept.objects.get_or_create(
+                deptId=cfg["deptId"],
+                defaults={
+                    "deptName": cfg["deptName"],
+                    "parentId": "0",
+                    "orderNum": idx,
+                    "status": "0",
+                },
+            )
+            depts.append(dept)
+        return depts
 
     def _create_teacher(self, dept: SystemDept) -> SystemUser:
         pwd = HashCipher.md5(config.ENCRYPT_STRING + "123456")
         teacher = SystemUser.objects.create(
             userId=Sf.generate(),
             username="teacher01",
-            nickName="王教授",
+            nickName="鐜嬫暀鎺?,
             userType="01",
             deptId=dept.deptId,
             password=pwd,
         )
         return teacher
 
+    def _create_extra_teachers(self, depts: list[SystemDept]) -> list[SystemUser]:
+        pwd = HashCipher.md5(config.ENCRYPT_STRING + "123456")
+        dept_major_pairs = []
+        for cfg in MOCK_COLLEGE_MAJOR_CONFIG:
+            for major in cfg["majors"]:
+                dept_major_pairs.append((cfg["deptId"], major))
+
+        teachers: list[SystemUser] = []
+        for i in range(TOTAL_EXTRA_TEACHERS):
+            dept_id, major = dept_major_pairs[i % len(dept_major_pairs)]
+            teacher = SystemUser.objects.create(
+                userId=Sf.generate(),
+                username=f"{TEACHER_USERNAME_PREFIX}{i + 1:03d}",
+                nickName=f"{fake.name()}鑰佸笀",
+                userType="01",
+                deptId=dept_id,
+                major=major,
+                password=pwd,
+            )
+            ensure_default_role_binding(teacher)
+            teachers.append(teacher)
+        return teachers
+
     def _create_demo_student(self, dept: SystemDept) -> SystemUser:
         pwd = HashCipher.md5(config.ENCRYPT_STRING + "123456")
         student = SystemUser.objects.create(
             userId=Sf.generate(),
             username="student01",
-            nickName="张同学",
+            nickName="寮犲悓瀛?,
             userType="02",
             deptId=dept.deptId,
+            major=MOCK_COLLEGE_MAJOR_CONFIG[0]["majors"][0],
             password=pwd,
         )
         return student
@@ -193,10 +262,10 @@ class Command(BaseCommand):
         student_role_id = Sf.generate()
 
         SystemRole.objects.create(
-            roleId=teacher_role_id, roleName="教师角色", roleKey="mockTeacher", roleSort=10, status="0",
+            roleId=teacher_role_id, roleName="鏁欏笀瑙掕壊", roleKey="mockTeacher", roleSort=10, status="0",
         )
         SystemRole.objects.create(
-            roleId=student_role_id, roleName="学生角色", roleKey="mockStudent", roleSort=11, status="0",
+            roleId=student_role_id, roleName="瀛︾敓瑙掕壊", roleKey="mockStudent", roleSort=11, status="0",
         )
 
         self._build_menus(TEACHER_MENUS, teacher_role_id)
@@ -222,6 +291,7 @@ class Command(BaseCommand):
                 visible=item.get("visible", "0"),
                 isFrame="1",
                 isCache="0",
+                createBy="init_mock_data",
             )
             SystemRoleMenu.objects.create(menuId=menu_id, roleId=role_id)
 
@@ -230,6 +300,7 @@ class Command(BaseCommand):
                 SystemMenu.objects.create(
                     menuId=btn_id, menuName=bp, parentId=menu_id,
                     menuType="F", perms=bp, status="0",
+                    createBy="init_mock_data",
                 )
                 SystemRoleMenu.objects.create(menuId=btn_id, roleId=role_id)
 
@@ -242,7 +313,7 @@ class Command(BaseCommand):
 
     def _create_course(self, dept: SystemDept) -> Course:
         course = Course.objects.create(
-            name="Python高级编程",
+            name="Python楂樼骇缂栫▼",
             code="CS3001",
             credit=Decimal("4.0"),
             dept=dept,
@@ -254,28 +325,65 @@ class Command(BaseCommand):
             semester="2025-1",
             course=course,
             teacher=teacher,
-            location="教学楼A-301",
-            timeSlot="周二 3-4节",
+            location="鏁欏妤糀-301",
+            timeSlot="鍛ㄤ簩 3-4鑺?,
         )
         return task
 
-    def _create_students(self, dept: SystemDept) -> list[SystemUser]:
+    def _create_extra_courses(self, depts: list[SystemDept], teachers: list[SystemUser]):
+        category_cycle = ["涓撲笟鏍稿績璇?, "鍏叡鍩虹璇?, "閫変慨璇?]
+        dept_id_to_name = {item["deptId"]: item["deptName"] for item in MOCK_COLLEGE_MAJOR_CONFIG}
+
+        course_index = 1
+        teacher_index = 0
+        for cfg in MOCK_COLLEGE_MAJOR_CONFIG:
+            dept = next((d for d in depts if d.deptId == cfg["deptId"]), None)
+            if not dept:
+                continue
+            for major in cfg["majors"]:
+                category = category_cycle[(course_index - 1) % len(category_cycle)]
+                course = Course.objects.create(
+                    name=f"{major}瀵艰",
+                    code=f"{COURSE_CODE_PREFIX}{course_index:03d}",
+                    credit=Decimal("2.0"),
+                    dept=dept,
+                    category=category,
+                    major=major,
+                )
+                teacher = teachers[teacher_index % len(teachers)]
+                teacher_index += 1
+                TeachingTask.objects.create(
+                    semester="2025-1",
+                    course=course,
+                    teacher=teacher,
+                    location=f"{dept_id_to_name.get(cfg['deptId'], '鏁欏妤?)}-201",
+                    timeSlot=f"鍛▄(course_index % 5) + 1} 1-2鑺?,
+                )
+                course_index += 1
+
+    def _create_students(self) -> list[SystemUser]:
         pwd = HashCipher.md5(config.ENCRYPT_STRING + "123456")
         students = []
+        student_profiles = []
+        for cfg in MOCK_COLLEGE_MAJOR_CONFIG:
+            for major in cfg["majors"]:
+                student_profiles.append((cfg["deptId"], major))
         for i in range(TOTAL_STUDENTS):
+            dept_id, major = student_profiles[i % len(student_profiles)]
             stu = SystemUser(
                 userId=Sf.generate(),
-                username=f"2022000{i:02d}",
+                username=f"{STUDENT_USERNAME_PREFIX}{i:03d}",
                 nickName=fake.name(),
                 userType="02",
-                deptId=dept.deptId,
+                deptId=dept_id,
+                major=major,
                 password=pwd,
             )
             students.append(stu)
         SystemUser.objects.bulk_create(students, batch_size=100)
         students = list(
             SystemUser.objects.filter(
-                username__startswith="2022000", userType="02"
+                username__startswith=STUDENT_USERNAME_PREFIX, userType="02"
             ).order_by("username")
         )
         for student in students:
@@ -370,3 +478,4 @@ class Command(BaseCommand):
                 is_anonymous=random.choice([True, False]),
             ))
         CourseEvaluation.objects.bulk_create(objs, batch_size=100)
+

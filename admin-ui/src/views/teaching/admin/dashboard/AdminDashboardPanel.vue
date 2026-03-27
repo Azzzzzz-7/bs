@@ -82,7 +82,7 @@ const taskCountLabel = '\u6559\u5b66\u4efb\u52a1'
 const runningLabel = '\u8fd0\u884c\u4e2d'
 const buildingLabel = '\u5f85\u5b8c\u5584'
 const noticeCountLabel = '\u901a\u77e5\u516c\u544a'
-const publishedNoticeLabel = '\u5df2\u53d1\u5e03\u516c\u544a'
+const adjustmentPendingLabel = '\u5f85\u5ba1\u6838\u8c03\u8bfe'
 const majorDeptLabel = '\u91cd\u70b9\u9662\u7cfb'
 
 const stats = ref({
@@ -129,8 +129,8 @@ const insightItems = computed(() => {
       value: `${stats.value.notice_count ?? 0} \u6761`,
     },
     {
-      label: publishedNoticeLabel,
-      value: `${stats.value.published_notice_count ?? 0} \u6761`,
+      label: adjustmentPendingLabel,
+      value: `${stats.value.adjustment_pending_count ?? 0} \u6761`,
     },
   ]
 
@@ -147,6 +147,15 @@ const quickEntries = computed(() => {
       bg: '#ecf5ff',
       candidates: ['/admin/teacher', '/teaching-admin/teacher'],
       titles: ['\u6559\u5e08\u7ba1\u7406', '\u6559\u5e08\u5217\u8868'],
+    },
+    {
+      title: '\u5b66\u751f\u7ba1\u7406',
+      meta: `${stats.value.student_count ?? 0} \u540d\u5b66\u751f`,
+      icon: 'Avatar',
+      color: '#14B8A6',
+      bg: '#ecfeff',
+      candidates: ['/admin/student', '/teaching-admin/student'],
+      titles: ['\u5b66\u751f\u7ba1\u7406', '\u5b66\u751f\u5217\u8868'],
     },
     {
       title: '\u8bfe\u7a0b\u7ba1\u7406',
@@ -174,6 +183,15 @@ const quickEntries = computed(() => {
       bg: '#fff7ed',
       candidates: ['/admin/notice', '/teaching-admin/notice'],
       titles: ['\u901a\u77e5\u516c\u544a', '\u516c\u544a\u7ba1\u7406', '\u901a\u77e5\u7ba1\u7406'],
+    },
+    {
+      title: '\u8c03\u8bfe\u5ba1\u6279',
+      meta: `${stats.value.adjustment_pending_count ?? 0} \u6761\u5f85\u5ba1\u6838`,
+      icon: 'List',
+      color: '#E11D48',
+      bg: '#fff1f2',
+      candidates: ['/admin/adjustment', '/teaching-admin/adjustment'],
+      titles: ['\u8c03\u8bfe\u5ba1\u6279'],
     },
   ]
 })
