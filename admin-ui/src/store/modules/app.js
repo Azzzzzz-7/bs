@@ -1,5 +1,7 @@
 import Cookies from 'js-cookie'
 
+const DEFAULT_ELEMENT_SIZE = 'large'
+
 const useAppStore = defineStore(
   'app',
   {
@@ -10,7 +12,7 @@ const useAppStore = defineStore(
         hide: false
       },
       device: 'desktop',
-      size: Cookies.get('size') || 'default'
+      size: Cookies.get('size') || DEFAULT_ELEMENT_SIZE
     }),
     actions: {
       toggleSideBar(withoutAnimation) {

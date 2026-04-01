@@ -86,50 +86,70 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table v-if="activeTab === 'created'" v-loading="loading" :data="dataList" border stripe>
-      <el-table-column label="标题" min-width="260">
+    <el-table
+      v-if="activeTab === 'created'"
+      v-loading="loading"
+      :data="dataList"
+      border
+      stripe
+      :fit="false"
+      scrollbar-always-on
+      class="notice-table notice-table--created"
+    >
+      <el-table-column label="标题" width="420">
         <template #default="{ row }">
           <button class="link-button" type="button" @click="handleView(row)">
             <span>{{ row.title }}</span>
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="状态" align="center" width="100">
+      <el-table-column label="状态" align="center" width="120">
         <template #default="{ row }">
           <el-tag :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="关联课程" align="center" min-width="180">
+      <el-table-column label="关联课程" align="center" width="290">
         <template #default="{ row }">
           <span>{{ row.task_name || '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="类型" align="center" width="90">
+      <el-table-column label="类型" align="center" width="110">
         <template #default="{ row }">
           <el-tag :type="typeTag(row.type)">{{ typeLabel(row.type) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="优先级" align="center" width="90">
+      <el-table-column label="优先级" align="center" width="120">
         <template #default="{ row }">
           <el-tag :type="priorityTag(row.priority)">{{ priorityLabel(row.priority) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="接收人数" align="center" width="90" prop="target_total" />
-      <el-table-column label="已读" align="center" width="80" prop="read_count" />
-      <el-table-column label="未读" align="center" width="80" prop="unread_count" />
-      <el-table-column label="发布时间" align="center" prop="publish_time" width="180" />
-      <el-table-column label="操作" align="center" width="260" fixed="right">
+      <el-table-column label="接收人数" align="center" width="130" prop="target_total" />
+      <el-table-column label="已读" align="center" width="110" prop="read_count" />
+      <el-table-column label="未读" align="center" width="110" prop="unread_count" />
+      <el-table-column label="发布时间" align="center" prop="publish_time" width="220" />
+      <el-table-column label="操作" align="center" width="320" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="handleView(row)">查看</el-button>
-          <el-button link type="primary" @click="openReadStatus(row)">阅读状态</el-button>
-          <el-button v-if="row.status === '1'" link type="danger" @click="handleRevoke(row)">撤回</el-button>
-          <el-button v-else link type="success" @click="handleResend(row)">再次发送</el-button>
+          <div class="notice-actions">
+            <el-button link type="primary" @click="handleView(row)">查看</el-button>
+            <el-button link type="primary" @click="openReadStatus(row)">阅读状态</el-button>
+            <el-button v-if="row.status === '1'" link type="danger" @click="handleRevoke(row)">撤回</el-button>
+            <el-button v-else link type="success" @click="handleResend(row)">再次发送</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-table v-else v-loading="loading" :data="dataList" border stripe>
-      <el-table-column label="标题" min-width="280">
+    <el-table
+      v-else
+      v-loading="loading"
+      :data="dataList"
+      border
+      stripe
+      :fit="false"
+      scrollbar-always-on
+      class="notice-table notice-table--inbox"
+    >
+      <el-table-column label="标题" width="420">
         <template #default="{ row }">
           <button class="link-button" type="button" @click="handleView(row)">
             <el-badge v-if="!row.is_read" is-dot class="notice-dot" />
@@ -137,28 +157,28 @@
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="类型" align="center" width="90">
+      <el-table-column label="类型" align="center" width="110">
         <template #default="{ row }">
           <el-tag :type="typeTag(row.type)">{{ typeLabel(row.type) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="优先级" align="center" width="90">
+      <el-table-column label="优先级" align="center" width="120">
         <template #default="{ row }">
           <el-tag :type="priorityTag(row.priority)">{{ priorityLabel(row.priority) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="来源" align="center" min-width="180">
+      <el-table-column label="来源" align="center" width="280">
         <template #default="{ row }">
           {{ row.task_name || row.dept_name || '学校通知' }}
         </template>
       </el-table-column>
-      <el-table-column label="发布人" align="center" width="120">
+      <el-table-column label="发布人" align="center" width="150">
         <template #default="{ row }">
           {{ row.creator_name || '管理员' }}
         </template>
       </el-table-column>
-      <el-table-column label="发布时间" align="center" prop="publish_time" width="180" />
-      <el-table-column label="操作" align="center" width="100">
+      <el-table-column label="发布时间" align="center" prop="publish_time" width="220" />
+      <el-table-column label="操作" align="center" width="120">
         <template #default="{ row }">
           <el-button link type="primary" @click="handleView(row)">查看</el-button>
         </template>
@@ -833,10 +853,41 @@ onMounted(() => {
   align-items: center;
   text-align: left;
   font-size: 14px;
+  width: 100%;
+  white-space: normal;
+  line-height: 1.6;
 }
 
 .notice-dot {
   margin-right: 8px;
+}
+
+.notice-table {
+  width: 100%;
+}
+
+.notice-table--created {
+  min-width: 100%;
+}
+
+.notice-table--inbox {
+  min-width: 100%;
+}
+
+.notice-table :deep(.el-scrollbar__bar.is-horizontal) {
+  height: 12px;
+}
+
+.notice-table :deep(.el-scrollbar__thumb) {
+  background-color: rgba(64, 158, 255, 0.45);
+}
+
+.notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .send-tip {

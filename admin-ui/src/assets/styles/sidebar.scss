@@ -2,9 +2,12 @@
 
   .main-container {
     height: 100%;
+    min-width: 0;
+    max-width: 100%;
     transition: margin-left .28s;
     margin-left: $base-sidebar-width;
     position: relative;
+    overflow-x: hidden;
   }
 
   .sidebarHide {

@@ -1,5 +1,5 @@
 <template>
-  <div class="app-container">
+  <div class="app-container teacher-task-page">
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
       <el-form-item label="学期" prop="semester">
         <el-input
@@ -20,38 +20,46 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
-    <el-table v-loading="loading" :data="dataList">
+    <el-table
+      v-loading="loading"
+      :data="dataList"
+      :fit="false"
+      scrollbar-always-on
+      class="task-table"
+    >
       <el-table-column type="index" label="序号" width="60" align="center" />
-      <el-table-column label="学期" align="center" prop="semester" width="130" />
-      <el-table-column label="课程名称" align="center" prop="course_name" :show-overflow-tooltip="true" />
-      <el-table-column label="课程代码" align="center" prop="course_code" width="120" />
-      <el-table-column label="学分" align="center" prop="credit" width="70" />
-      <el-table-column label="上课时间" align="center" prop="timeSlot" :show-overflow-tooltip="true" />
+      <el-table-column label="学期" align="center" prop="semester" width="140" />
+      <el-table-column label="课程名称" align="center" prop="course_name" min-width="220" :show-overflow-tooltip="true" />
+      <el-table-column label="课程代码" align="center" prop="course_code" width="140" />
+      <el-table-column label="学分" align="center" prop="credit" width="90" />
+      <el-table-column label="上课时间" align="center" prop="timeSlot" min-width="170" :show-overflow-tooltip="true" />
       <el-table-column label="教室" align="center" prop="location" width="140" />
-      <el-table-column label="教学进度" align="center" width="200">
+      <el-table-column label="教学进度" align="center" width="240">
         <template #default="{ row }">
           <div class="progress-cell">
             <el-progress
               :percentage="Math.min(row.progress || 0, 100)"
               :status="row.progress >= 100 ? 'success' : ''"
-              style="width: 90%"
+              style="width: 100%"
             />
             <span class="progress-text">{{ row.taught_hours }} / {{ row.hours }} 学时</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="选课人数" align="center" prop="student_count" width="90">
+      <el-table-column label="选课人数" align="center" prop="student_count" width="120">
         <template #default="{ row }">
           <el-tag type="info">{{ row.student_count }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="430">
+      <el-table-column label="操作" align="center" width="760">
         <template #default="{ row }">
-          <el-button link type="primary" icon="Edit" @click="handleScore(row)">录入成绩</el-button>
-          <el-button link type="primary" icon="Document" @click="handleHomework(row)">作业管理</el-button>
-          <el-button link type="primary" icon="Bell" @click="handleNotice(row)">发送通知</el-button>
-          <el-button link type="primary" icon="FolderOpened" @click="handleMaterial(row)">资料管理</el-button>
-          <el-button link type="primary" icon="User" @click="handleClassInfo(row)">班级信息</el-button>
+          <div class="task-actions">
+            <el-button class="task-action-btn" plain type="primary" icon="Edit" @click="handleScore(row)">录入成绩</el-button>
+            <el-button class="task-action-btn" plain type="primary" icon="Document" @click="handleHomework(row)">作业管理</el-button>
+            <el-button class="task-action-btn" plain type="primary" icon="Bell" @click="handleNotice(row)">发送通知</el-button>
+            <el-button class="task-action-btn" plain type="primary" icon="FolderOpened" @click="handleMaterial(row)">资料管理</el-button>
+            <el-button class="task-action-btn" plain type="primary" icon="User" @click="handleClassInfo(row)">班级信息</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -233,12 +241,14 @@ getList();
   display: flex;
   flex-direction: column;
   align-items: center;
+  min-width: 180px;
 }
 
 .progress-text {
   margin-top: 4px;
   font-size: 12px;
   color: #909399;
+  white-space: nowrap;
 }
 
 .dialog-toolbar {
@@ -263,5 +273,50 @@ getList();
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.task-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #f7fbff 0%, #eef5ff 100%);
+  border: 1px solid #d9e8ff;
+}
+
+.task-table :deep(.task-action-btn) {
+  margin: 0 !important;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  border-color: #cfe0ff;
+  background: rgba(255, 255, 255, 0.92);
+  font-weight: 600;
+  justify-content: center;
+}
+
+.task-table :deep(.task-action-btn:hover) {
+  border-color: #79aefc;
+  background: #ffffff;
+}
+
+.task-table :deep(.task-action-btn .el-icon) {
+  margin-right: 6px;
+}
+
+.task-table :deep(.el-table__cell) {
+  white-space: nowrap;
+}
+
+.task-table :deep(.cell) {
+  overflow: visible;
+}
+
+.task-table :deep(.el-scrollbar__bar.is-horizontal) {
+  height: 12px;
 }
 </style>

@@ -48,6 +48,20 @@ import DictTag from '@/components/DictTag'
 import CommonTable from '@/components/Table'
 import CommonSelect from '@/components/Select'
 
+const ACCESSIBLE_LARGE_MODE_CLASS = 'accessible-large-mode'
+const DEFAULT_ELEMENT_SIZE = 'large'
+
+document.documentElement.classList.add(ACCESSIBLE_LARGE_MODE_CLASS)
+if (document.body) {
+  document.body.classList.add(ACCESSIBLE_LARGE_MODE_CLASS)
+} else {
+  window.addEventListener('DOMContentLoaded', () => {
+    document.body.classList.add(ACCESSIBLE_LARGE_MODE_CLASS)
+  }, { once: true })
+}
+
+Cookies.set('size', DEFAULT_ELEMENT_SIZE)
+
 const app = createApp(App)
 
 // 全局方法挂载
@@ -85,7 +99,7 @@ directive(app)
 app.use(ElementPlus, {
   locale: locale,
   // 支持 large、default、small
-  size: Cookies.get('size') || 'default'
+  size: DEFAULT_ELEMENT_SIZE
 })
 
 app.mount('#app')

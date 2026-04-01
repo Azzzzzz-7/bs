@@ -171,34 +171,42 @@
           </el-form-item>
         </el-form>
 
-        <el-table :data="filteredRecommendList" border stripe @selection-change="handleRecommendSelectionChange">
-          <el-table-column type="selection" width="50" align="center" />
-          <el-table-column label="推荐资源" prop="title" min-width="240" :show-overflow-tooltip="true" />
-          <el-table-column label="类型" width="100" align="center">
+        <el-table
+          :data="filteredRecommendList"
+          border
+          stripe
+          :fit="false"
+          scrollbar-always-on
+          class="recommend-table"
+          @selection-change="handleRecommendSelectionChange"
+        >
+          <el-table-column type="selection" width="56" align="center" />
+          <el-table-column label="推荐资源" prop="title" width="460" :show-overflow-tooltip="true" />
+          <el-table-column label="类型" width="140" align="center">
             <template #default="scope">
               <el-tag :type="typeTag(scope.row.type)">{{ typeLabel(scope.row.type) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="来源" min-width="180" :show-overflow-tooltip="true">
+          <el-table-column label="来源" width="320" :show-overflow-tooltip="true">
             <template #default="scope">
               <span>{{ scope.row.course_name || "外部资源" }}</span>
               <span v-if="scope.row.teacher_name"> / {{ scope.row.teacher_name }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="推荐分" width="90" align="center">
+          <el-table-column label="推荐分" width="110" align="center">
             <template #default="scope">
               <el-tag type="success">{{ scope.row.score }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="推荐依据" prop="reason" min-width="260" :show-overflow-tooltip="true" />
-          <el-table-column label="状态" width="90" align="center">
+          <el-table-column label="推荐依据" prop="reason" width="620" :show-overflow-tooltip="true" />
+          <el-table-column label="状态" width="130" align="center">
             <template #default="scope">
               <el-tag :type="scope.row.is_shared ? 'info' : 'success'">
                 {{ scope.row.is_shared ? "已分享" : "未分享" }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120" align="center">
+          <el-table-column label="操作" width="170" align="center">
             <template #default="scope">
               <el-button link type="primary" icon="Link" @click="handleOpenResource(scope.row)">
                 {{ isExternal(scope.row) ? "打开链接" : "预览下载" }}
@@ -600,5 +608,18 @@ getTaskList();
 
 .filter-form {
   margin-top: 2px;
+}
+
+.recommend-table {
+  width: 100%;
+  min-width: 100%;
+}
+
+.recommend-table :deep(.el-scrollbar__bar.is-horizontal) {
+  height: 12px;
+}
+
+.recommend-table :deep(.el-scrollbar__thumb) {
+  background-color: rgba(64, 158, 255, 0.45);
 }
 </style>

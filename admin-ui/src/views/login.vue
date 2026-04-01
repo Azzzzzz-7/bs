@@ -158,12 +158,16 @@ getCookie();
 
 <style lang='scss' scoped>
 .login {
+  position: fixed;
+  inset: 0;
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 100%;
-  background-image: url("../assets/images/login-background.jpg");
-  background-size: cover;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  overflow: hidden;
+  background: url("../assets/images/login-background.jpg") center center / cover no-repeat;
 }
 .title {
   margin: 0px auto 30px auto;
@@ -174,7 +178,7 @@ getCookie();
 .login-form {
   border-radius: 6px;
   background: #ffffff;
-  width: 400px;
+  width: min(400px, 100%);
   padding: 25px 25px 5px 25px;
   .el-input {
     height: 40px;

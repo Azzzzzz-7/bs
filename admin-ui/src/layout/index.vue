@@ -70,7 +70,9 @@ function setLayout() {
   @include clearfix;
   position: relative;
   height: 100%;
+  min-height: 100vh;
   width: 100%;
+  overflow-x: hidden;
 
   &.mobile.openSidebar {
     position: fixed;
